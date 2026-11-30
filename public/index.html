@@ -1616,23 +1616,23 @@
     <div class="tiers-grid" id="tiersGrid">
       
       <!-- Tier 1: Early Bird -->
-      <div class="tier-card active-tier" id="tierCard-0">
+      <div class="tier-card sold-out-tier" id="tierCard-0">
         <h3 class="tier-name">Early Bird</h3>
         <div class="tier-price-row">
           <span class="tier-price-num"><sup>$</sup>15</span>
         </div>
         <p class="tier-desc">First 100 tickets sold</p>
-        <span class="tier-status-pill" id="tierStatus-0">Selling Now</span>
+        <span class="tier-status-pill" id="tierStatus-0">SOLD OUT</span>
       </div>
 
       <!-- Tier 2: Standard -->
-      <div class="tier-card upcoming-tier" id="tierCard-1">
+      <div class="tier-card active-tier" id="tierCard-1">
         <h3 class="tier-name">Standard Tier</h3>
         <div class="tier-price-row">
           <span class="tier-price-num"><sup>$</sup>20</span>
         </div>
         <p class="tier-desc">General admission release</p>
-        <span class="tier-status-pill" id="tierStatus-1">Upcoming</span>
+        <span class="tier-status-pill" id="tierStatus-1">Selling Now</span>
       </div>
 
       <!-- Tier 3: Late -->
@@ -1650,7 +1650,7 @@
     <!-- Progress Indicator -->
     <div class="tier-progress-card">
       <div class="progress-labels">
-        <span>Current Tier: <strong id="progressTierName" style="color:var(--purple-glow);">Early Bird ($15)</strong></span>
+        <span>Current Tier: <strong id="progressTierName" style="color:var(--purple-glow);">Standard Tier ($20)</strong></span>
       </div>
       <div class="progress-bar-track">
         <div class="progress-bar-fill" id="progressBarFill" style="width: 0%;"></div>
@@ -1663,7 +1663,7 @@
     <div class="checkout-box" id="checkout">
       <div class="checkout-header">
         <h3 class="checkout-title">Purchase Admission Ticket</h3>
-        <p class="checkout-tier-tag" id="checkoutTierTag">Purchasing: Early Bird Admission ($15.00)</p>
+        <p class="checkout-tier-tag" id="checkoutTierTag">Purchasing: Standard Tier ($20.00)</p>
       </div>
 
       <!-- Payment Method Tabs -->
@@ -1726,7 +1726,7 @@
 
         <button type="button" class="btn-venmo-submit" id="btnVenmoSubmit" onclick="handleVenmoCheckout()">
           <span class="venmo-v-icon">V</span>
-          <span id="btnVenmoText">Pay $15.00 via Venmo & Get QR Pass</span>
+          <span id="btnVenmoText">Pay $20.00 via Venmo & Get QR Pass</span>
         </button>
 
         <div class="security-badges">
@@ -1750,7 +1750,7 @@
         <div id="stripeInfoStep">
           <button type="button" class="btn-pay-submit" id="btnInitStripe" onclick="initStripeCheckout()">
             <span id="btnInitIcon">🔒</span>
-            <span id="btnInitText">Pay $15.00 with Card · Get QR Ticket</span>
+            <span id="btnInitText">Pay $20.00 with Card · Get QR Ticket</span>
           </button>
           <div class="security-badges">
             <span onclick="registerSecretTap()" style="cursor:default;" title="">🔒 256-Bit SSL Encrypted</span>
@@ -1796,7 +1796,7 @@
           <!-- Submit Button -->
           <button type="submit" class="btn-pay-submit" id="btnPaySubmit">
             <span id="btnPayIcon">🔒</span>
-            <span id="btnPayText">Pay $15.00 with Card · Get QR Ticket</span>
+            <span id="btnPayText">Pay $20.00 with Card · Get QR Ticket</span>
           </button>
 
           <div class="security-badges">
@@ -2081,17 +2081,19 @@
         const tierIdx = data.tierIndex;
         const isPaused = Boolean(data.tierPaused);
 
-        // Update hero price tag
-        if (isPaused) {
-          document.getElementById('heroPriceTag').textContent = `Tier Sold Out · Next Drop Soon`;
-        } else {
-          document.getElementById('heroPriceTag').textContent = `$${currentTier.price} · ${currentTier.name}`;
+        // Update hero price tag (if present on page)
+        const heroPriceEl = document.getElementById('heroPriceTag');
+        if (heroPriceEl) {
+          heroPriceEl.textContent = isPaused
+            ? `Tier Sold Out · Next Drop Soon`
+            : `$${currentTier.price} · ${currentTier.name}`;
         }
 
         // Update 3 tier cards
         for (let i = 0; i < 3; i++) {
           const card = document.getElementById(`tierCard-${i}`);
           const pill = document.getElementById(`tierStatus-${i}`);
+          if (!card || !pill) continue;
 
           card.classList.remove('active-tier', 'sold-out-tier', 'upcoming-tier');
 
@@ -2114,13 +2116,15 @@
 
         // Update progress card
         const prevTier = data.tiers && tierIdx > 0 ? data.tiers[tierIdx - 1] : null;
+        const progressTierEl = document.getElementById('progressTierName');
+        const progressFillEl = document.getElementById('progressBarFill');
         if (isPaused) {
-          document.getElementById('progressTierName').textContent = `${prevTier ? prevTier.name : 'Current Tier'} Sold Out · Next Drop Soon`;
-          document.getElementById('progressBarFill').style.width = '100%';
+          if (progressTierEl) progressTierEl.textContent = `${prevTier ? prevTier.name : 'Current Tier'} Sold Out · Next Drop Soon`;
+          if (progressFillEl) progressFillEl.style.width = '100%';
         } else {
-          document.getElementById('progressTierName').textContent = `${currentTier.name} ($${currentTier.price})`;
+          if (progressTierEl) progressTierEl.textContent = `${currentTier.name} ($${currentTier.price})`;
           const pct = typeof data.tierProgressPct === 'number' ? data.tierProgressPct : 0;
-          document.getElementById('progressBarFill').style.width = pct + '%';
+          if (progressFillEl) progressFillEl.style.width = pct + '%';
         }
 
         // Update checkout form tags & purchase button states
@@ -2128,29 +2132,37 @@
         const stripeBtn = document.getElementById('btnInitStripe');
         const cardBtn = document.getElementById('btnPaySubmit');
         const tierTag = document.getElementById('checkoutTierTag');
+        const payTextEl = document.getElementById('btnPayText');
+        const initTextEl = document.getElementById('btnInitText');
+        const venmoTextEl = document.getElementById('btnVenmoText');
 
         if (isPaused) {
-          tierTag.textContent = `🎟️ ${prevTier ? prevTier.name : 'Tier'} Sold Out — Next Drop Opening Soon!`;
-          tierTag.style.color = '#fbbf24';
-          document.getElementById('btnPayText').textContent = `Tier Sold Out · Next Drop Soon`;
-          document.getElementById('btnInitText').textContent = `Tier Sold Out · Next Drop Soon`;
-          document.getElementById('btnVenmoText').textContent = `Tier Sold Out · Next Drop Soon`;
+          if (tierTag) {
+            tierTag.textContent = `🎟️ ${prevTier ? prevTier.name : 'Tier'} Sold Out — Next Drop Opening Soon!`;
+            tierTag.style.color = '#fbbf24';
+          }
+          if (payTextEl) payTextEl.textContent = `Tier Sold Out · Next Drop Soon`;
+          if (initTextEl) initTextEl.textContent = `Tier Sold Out · Next Drop Soon`;
+          if (venmoTextEl) venmoTextEl.textContent = `Tier Sold Out · Next Drop Soon`;
           [venmoBtn, stripeBtn, cardBtn].forEach(b => {
             if (b) { b.disabled = true; b.style.opacity = '0.5'; b.style.cursor = 'not-allowed'; }
           });
         } else {
-          tierTag.textContent = `Purchasing: ${currentTier.name} ($${currentTier.price}.00)`;
-          tierTag.style.color = '';
-          document.getElementById('btnPayText').textContent = `Pay $${currentTier.price}.00 with Card · Get QR Ticket`;
-          document.getElementById('btnInitText').textContent = `Pay $${currentTier.price}.00 with Card · Get QR Ticket`;
-          document.getElementById('btnVenmoText').textContent = `Pay $${currentTier.price}.00 via Venmo & Get QR Pass`;
+          if (tierTag) {
+            tierTag.textContent = `Purchasing: ${currentTier.name} ($${currentTier.price}.00)`;
+            tierTag.style.color = '';
+          }
+          if (payTextEl) payTextEl.textContent = `Pay $${currentTier.price}.00 with Card · Get QR Ticket`;
+          if (initTextEl) initTextEl.textContent = `Pay $${currentTier.price}.00 with Card · Get QR Ticket`;
+          if (venmoTextEl) venmoTextEl.textContent = `Pay $${currentTier.price}.00 via Venmo & Get QR Pass`;
           [venmoBtn, stripeBtn, cardBtn].forEach(b => {
             if (b) { b.disabled = false; b.style.opacity = '1'; b.style.cursor = 'pointer'; }
           });
         }
 
         const venmoHandle = data.venmoUsername || 'Betas_UCSB';
-        document.getElementById('displayVenmoHandle').textContent = `@${venmoHandle}`;
+        const venmoHandleEl = document.getElementById('displayVenmoHandle');
+        if (venmoHandleEl) venmoHandleEl.textContent = `@${venmoHandle}`;
 
       } catch (err) {
         console.error('Error fetching tier status:', err);
