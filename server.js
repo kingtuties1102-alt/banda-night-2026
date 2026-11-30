@@ -339,8 +339,8 @@ function updateTicketFields(ticketId, updates) {
 // --- TIER CONFIGURATION ---
 const TIERS = [
   { id: 'early', name: 'Early Bird', limit: 100, price: 15, desc: 'First 100 tickets' },
-  { id: 'standard', name: 'Standard Tier', limit: 100, price: 20, desc: 'Next 100 tickets (101–200)' },
-  { id: 'late', name: 'Late Entry', limit: Infinity, price: 25, desc: 'Tickets 201+' },
+  { id: 'standard', name: 'Standard Tier', limit: 140, price: 20, desc: 'General admission release' },
+  { id: 'late', name: 'Late Entry', limit: Infinity, price: 25, desc: 'Final ticket release' },
 ];
 
 function getCurrentTierInfo(db) {
@@ -351,23 +351,30 @@ function getCurrentTierInfo(db) {
   const totalSold = activeTickets.length;
 
   // maxActiveTierIndex: highest tier index you've manually unlocked (default 0 = Early Bird only)
-  const maxActiveTierIndex = typeof db.config?.maxActiveTierIndex === 'number'
+  const rawMax = typeof db.config?.maxActiveTierIndex === 'number'
     ? db.config.maxActiveTierIndex
     : 0;
+  const maxActiveTierIndex = Math.max(0, Math.min(TIERS.length - 1, rawMax));
 
-  let cumulative = 0;
+  // Count paid tickets per tier starting at maxActiveTierIndex so dropping the next tier
+  // permanently closes previous tiers and gives the new tier its full configured capacity.
+  for (let i = maxActiveTierIndex; i < TIERS.length; i++) {
+    const tier = TIERS[i];
+    const paidInTier = activeTickets.filter(t => (t.tier || 'Early Bird') === tier.name).length;
 
-  for (let i = 0; i < TIERS.length; i++) {
-    cumulative += TIERS[i].limit;
-    if (totalSold < cumulative) {
-      // This is the tier that has capacity — but is it unlocked?
+    if (paidInTier < tier.limit) {
       const tierPaused = i > maxActiveTierIndex;
-      const remaining = TIERS[i].limit === Infinity ? 'Unlimited' : (cumulative - totalSold);
+      const remaining = tier.limit === Infinity ? 'Unlimited' : (tier.limit - paidInTier);
+      const tierProgressPct = tier.limit === Infinity
+        ? 0
+        : Math.min(100, Math.round((paidInTier / tier.limit) * 100));
       return {
-        currentTier: TIERS[i],
+        currentTier: tier,
         tierIndex: i,
         ticketsSold: totalSold,
+        paidInTier,
         remainingInTier: tierPaused ? 0 : remaining,
+        tierProgressPct: tierPaused ? 100 : tierProgressPct,
         tierPaused,          // true = tier sold out & next drop not yet opened
         maxActiveTierIndex,
         tiers: TIERS.map((t, idx) => ({
@@ -387,7 +394,9 @@ function getCurrentTierInfo(db) {
     currentTier: last,
     tierIndex: TIERS.length - 1,
     ticketsSold: totalSold,
+    paidInTier: activeTickets.filter(t => t.tier === last.name).length,
     remainingInTier: 'Unlimited',
+    tierProgressPct: 0,
     tierPaused: false,
     maxActiveTierIndex,
     tiers: TIERS.map((t, idx) => ({
@@ -503,9 +512,16 @@ const server = http.createServer(async (req, res) => {
     const db = loadDB();
     const info = getCurrentTierInfo(db);
     const venmoUser = db.config?.venmoUsername || VENMO_USERNAME;
+    // Strip capacity limits and sold/remaining counts from public /api/tier response
+    const stripLimit = ({ limit, ...rest }) => rest;
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({
-      ...info,
+      currentTier: stripLimit(info.currentTier),
+      tierIndex: info.tierIndex,
+      tierProgressPct: info.tierProgressPct,
+      tierPaused: info.tierPaused,
+      maxActiveTierIndex: info.maxActiveTierIndex,
+      tiers: info.tiers.map(stripLimit),
       siteLocked: isSiteLocked(db),
       venmoUsername: venmoUser,
       venmoConfigured: Boolean(venmoUser && venmoUser !== 'YOUR-VENMO-USERNAME'),

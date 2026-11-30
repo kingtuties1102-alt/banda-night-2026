@@ -1631,7 +1631,7 @@
         <div class="tier-price-row">
           <span class="tier-price-num"><sup>$</sup>20</span>
         </div>
-        <p class="tier-desc">Tickets 101 to 200</p>
+        <p class="tier-desc">General admission release</p>
         <span class="tier-status-pill" id="tierStatus-1">Upcoming</span>
       </div>
 
@@ -1641,7 +1641,7 @@
         <div class="tier-price-row">
           <span class="tier-price-num"><sup>$</sup>25</span>
         </div>
-        <p class="tier-desc">Final remaining batch (201+)</p>
+        <p class="tier-desc">Final ticket release</p>
         <span class="tier-status-pill" id="tierStatus-2">Upcoming</span>
       </div>
 
@@ -1651,7 +1651,6 @@
     <div class="tier-progress-card">
       <div class="progress-labels">
         <span>Current Tier: <strong id="progressTierName" style="color:var(--purple-glow);">Early Bird ($15)</strong></span>
-        <span style="display:none;"><strong id="progressSoldNum">0</strong> Sold · <strong id="progressRemainingNum">100</strong> Left in Tier</span>
       </div>
       <div class="progress-bar-track">
         <div class="progress-bar-fill" id="progressBarFill" style="width: 0%;"></div>
@@ -2117,19 +2116,10 @@
         const prevTier = data.tiers && tierIdx > 0 ? data.tiers[tierIdx - 1] : null;
         if (isPaused) {
           document.getElementById('progressTierName').textContent = `${prevTier ? prevTier.name : 'Current Tier'} Sold Out · Next Drop Soon`;
-          document.getElementById('progressSoldNum').textContent = data.ticketsSold;
-          document.getElementById('progressRemainingNum').textContent = 0;
           document.getElementById('progressBarFill').style.width = '100%';
         } else {
           document.getElementById('progressTierName').textContent = `${currentTier.name} ($${currentTier.price})`;
-          document.getElementById('progressSoldNum').textContent = data.ticketsSold;
-          document.getElementById('progressRemainingNum').textContent = data.remainingInTier;
-
-          let pct = 0;
-          if (currentTier.limit && currentTier.limit !== Infinity) {
-            const inCurrent = data.ticketsSold % currentTier.limit;
-            pct = Math.min(100, Math.round((inCurrent / currentTier.limit) * 100));
-          }
+          const pct = typeof data.tierProgressPct === 'number' ? data.tierProgressPct : 0;
           document.getElementById('progressBarFill').style.width = pct + '%';
         }
 
