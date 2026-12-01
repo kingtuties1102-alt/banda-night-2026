@@ -350,15 +350,21 @@ function getCurrentTierInfo(db) {
   const activeTickets = (db.tickets || []).filter(t => t.paymentStatus === 'PAID');
   const totalSold = activeTickets.length;
 
-  // maxActiveTierIndex: highest tier index you've manually unlocked (default 0 = Early Bird only)
+  // maxActiveTierIndex: highest tier index manually unlocked (default 0 = Early Bird only)
+  // minTierIndex: lowest tier index still open (allows closing an earlier tier before its cap)
   const rawMax = typeof db.config?.maxActiveTierIndex === 'number'
     ? db.config.maxActiveTierIndex
     : 0;
+  const rawMin = typeof db.config?.minTierIndex === 'number'
+    ? db.config.minTierIndex
+    : 0;
   const maxActiveTierIndex = Math.max(0, Math.min(TIERS.length - 1, rawMax));
+  const minTierIndex = Math.max(0, Math.min(TIERS.length - 1, rawMin));
+  const startIdx = Math.max(minTierIndex, maxActiveTierIndex);
 
-  // Count paid tickets per tier starting at maxActiveTierIndex so dropping the next tier
+  // Count paid tickets per tier starting at startIdx so closing Early Bird or dropping the next tier
   // permanently closes previous tiers and gives the new tier its full configured capacity.
-  for (let i = maxActiveTierIndex; i < TIERS.length; i++) {
+  for (let i = startIdx; i < TIERS.length; i++) {
     const tier = TIERS[i];
     const paidInTier = activeTickets.filter(t => (t.tier || 'Early Bird') === tier.name).length;
 
@@ -374,13 +380,14 @@ function getCurrentTierInfo(db) {
         ticketsSold: totalSold,
         paidInTier,
         remainingInTier: tierPaused ? 0 : remaining,
-        tierProgressPct: tierPaused ? 100 : tierProgressPct,
-        tierPaused,          // true = tier sold out & next drop not yet opened
+        tierProgressPct: tierPaused ? 0 : tierProgressPct,
+        tierPaused,          // true = current tier is Coming Soon / awaiting drop
         maxActiveTierIndex,
+        minTierIndex,
         tiers: TIERS.map((t, idx) => ({
           ...t,
           isCurrent: idx === i && !tierPaused,
-          isSoldOut: idx < i || (idx === i && tierPaused),
+          isSoldOut: idx < i,
           isUpcoming: idx > i || (idx === i && tierPaused),
           isLocked: idx > maxActiveTierIndex,
         })),
@@ -1283,6 +1290,12 @@ const server = http.createServer(async (req, res) => {
     if (!db.config) db.config = {};
     if (typeof body.siteLocked === 'boolean') {
       db.config.siteLocked = body.siteLocked;
+    }
+    if (typeof body.minTierIndex === 'number') {
+      db.config.minTierIndex = Math.max(0, Math.min(TIERS.length - 1, body.minTierIndex));
+    }
+    if (typeof body.maxActiveTierIndex === 'number') {
+      db.config.maxActiveTierIndex = Math.max(0, Math.min(TIERS.length - 1, body.maxActiveTierIndex));
     }
     if (typeof body.venmoUsername === 'string') {
       const clean = body.venmoUsername.trim().replace(/^@/, '');

@@ -843,8 +843,8 @@
         // Show tier status — if paused, flag it clearly
         const tierEl = document.getElementById('statCurrentTier');
         if (data.tierPaused) {
-          tierEl.textContent = `${data.currentTier.name} — SOLD OUT`;
-          tierEl.style.color = '#f87171';
+          tierEl.textContent = `${data.currentTier.name} — COMING SOON`;
+          tierEl.style.color = '#fbbf24';
         } else {
           tierEl.textContent = `${data.currentTier.name} ($${data.currentTier.price})`;
           tierEl.style.color = '';
@@ -1093,15 +1093,15 @@
         statusEl.style.color = '#4ade80';
       } else if (paused) {
         const nextTier = TIER_NAMES[max + 1] || 'Next Tier';
-        badge.textContent = `${tierData.currentTier.name} SOLD OUT`;
-        badge.style.background = 'rgba(239, 68, 68, 0.15)';
-        badge.style.borderColor = '#ef4444';
-        badge.style.color = '#fca5a5';
+        badge.textContent = `${nextTier.toUpperCase()} COMING SOON`;
+        badge.style.background = 'rgba(251, 191, 36, 0.15)';
+        badge.style.borderColor = '#fbbf24';
+        badge.style.color = '#fde68a';
         btn.disabled = false;
         btn.style.opacity = '1';
         btn.style.cursor = 'pointer';
-        statusEl.textContent = `⚠️ Tier sold out! Ready to drop: ${nextTier}`;
-        statusEl.style.color = '#f87171';
+        statusEl.textContent = `⏳ Ready to drop: ${nextTier} ($${[20, 25][max] || '?'})`;
+        statusEl.style.color = '#fbbf24';
       } else {
         const activeTier = TIER_NAMES[max] || 'Current Tier';
         badge.textContent = `${activeTier.toUpperCase()} ACTIVE`;
