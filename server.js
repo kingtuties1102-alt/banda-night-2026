@@ -588,11 +588,21 @@ const server = http.createServer(async (req, res) => {
       const tierPrice = currentTier.price;
       const tierName = currentTier.name;
 
+      const buyerName = (body.name || body.buyerName || '').trim();
+      const buyerEmail = (body.email || body.buyerEmail || body.customer_email || '').trim().toLowerCase();
+      const buyerPhone = (body.phone || body.buyerPhone || '').trim();
+
+      if (!buyerName) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: 'Please enter your full name.' }));
+      }
+      if (!buyerEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyerEmail)) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: 'Please enter a valid email address.' }));
+      }
+
       const ticketId = body.ticketId || ('SLB-' + crypto.randomBytes(6).toString('hex').toUpperCase());
       const securityToken = crypto.randomBytes(16).toString('hex');
-      const buyerName = (body.name || body.buyerName || 'Attendee').trim();
-      const buyerEmail = (body.email || body.buyerEmail || body.customer_email || 'attendee@example.com').trim().toLowerCase();
-      const buyerPhone = (body.phone || body.buyerPhone || '').trim();
 
       // 2. Build line item with correct tier name and price
       const lineItem = await getStripeLineItem(tierName, tierPrice);
@@ -603,19 +613,21 @@ const server = http.createServer(async (req, res) => {
         managed_payments: { enabled: 'false' },
         allowed_payment_method_types: ['card'],
         line_items: [lineItem],
+        customer_email: buyerEmail,
         success_url: `${BASE_URL}/success.html?session_id={CHECKOUT_SESSION_ID}`,
         cancel_url: `${BASE_URL}/#tickets`,
       };
 
-      if (buyerEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyerEmail)) {
-        sessionParams.customer_email = buyerEmail;
-      }
-
       const session = await stripeRequest('POST', '/v1/checkout/sessions', sessionParams);
 
-      // 4. Persist pending ticket keyed by Stripe session ID (under lock to avoid overwriting concurrent writes)
+      // 4. Persist pending ticket keyed by Stripe session ID (prune expired >24h pending sessions)
       await withDBLock((lockedDb) => {
         if (!lockedDb.pendingSessions) lockedDb.pendingSessions = {};
+        const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+        for (const [sid, ps] of Object.entries(lockedDb.pendingSessions)) {
+          const ts = ps?.purchasedAt ? Date.parse(ps.purchasedAt) : 0;
+          if (!ts || ts < cutoff) delete lockedDb.pendingSessions[sid];
+        }
         lockedDb.pendingSessions[session.id] = {
           ticketId,
           securityToken,
@@ -651,11 +663,12 @@ const server = http.createServer(async (req, res) => {
   if ((pathname === '/api/webhook' || pathname === '/webhook') && req.method === 'POST') {
     const body = await parseBody(req);
     const signature = req.headers['stripe-signature'];
+    const webhookSecret = getStripeConfig(loadDB()).webhookSecret;
     let event;
 
-    if (STRIPE_WEBHOOK_SECRET && signature) {
+    if (webhookSecret && signature) {
       try {
-        event = constructStripeEvent(req.rawBody, signature, STRIPE_WEBHOOK_SECRET);
+        event = constructStripeEvent(req.rawBody, signature, webhookSecret);
       } catch (err) {
         console.error('[STRIPE WEBHOOK ERROR] Signature verification failed:', err.message);
         res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -666,8 +679,25 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
-      const session = event.data?.object || {};
+      let session = event.data?.object || {};
       const sessionId = session.id;
+      if (!sessionId) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: 'Missing session id' }));
+      }
+
+      // If no webhook signing secret is configured, verify session directly with Stripe API
+      // so forged POST requests cannot issue unpaid tickets.
+      if (!webhookSecret) {
+        try {
+          session = await stripeRequest('GET', `/v1/checkout/sessions/${sessionId}`, {});
+        } catch (verifyErr) {
+          console.error('[STRIPE WEBHOOK ERROR] Direct session check failed:', verifyErr.message);
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'Unable to verify Stripe session' }));
+        }
+      }
+
       console.log(`[STRIPE WEBHOOK] ${event.type} for session: ${sessionId} (payment_status=${session.payment_status})`);
 
       // Strictly verify Stripe confirms actual funds captured (payment_status === 'paid')
@@ -675,6 +705,17 @@ const server = http.createServer(async (req, res) => {
         console.log(`[STRIPE WEBHOOK] Skipping session ${sessionId} — payment_status is "${session.payment_status}", not paid.`);
         res.writeHead(200, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ received: true, paid: false }));
+      }
+
+      // Best-effort fetch card brand & last4 outside lock
+      let cardBrand = '';
+      let cardLast4 = '';
+      if (session.payment_intent) {
+        try {
+          const pi = await stripeRequest('GET', `/v1/payment_intents/${session.payment_intent}?expand[]=payment_method`, {});
+          cardBrand = pi.payment_method?.card?.brand || '';
+          cardLast4 = pi.payment_method?.card?.last4 || '';
+        } catch (_) {}
       }
 
       // --- MUTEX: prevent duplicate ticket creation from simultaneous webhooks ---
@@ -692,8 +733,11 @@ const server = http.createServer(async (req, res) => {
             ...pending,
             paymentStatus: 'PAID',
             paidAt: new Date().toISOString(),
+            cardBrand: cardBrand || pending.cardBrand || '',
+            cardLast4: cardLast4 || pending.cardLast4 || '',
             stripeSessionId: sessionId,
             method: 'CARD',
+            emailStatus: 'SENDING',
           };
           db.tickets.push(ticket);
           delete db.pendingSessions[sessionId];
@@ -703,6 +747,8 @@ const server = http.createServer(async (req, res) => {
         } else if (ticket && ticket.paymentStatus !== 'PAID') {
           ticket.paymentStatus = 'PAID';
           ticket.paidAt = ticket.paidAt || new Date().toISOString();
+          if (cardBrand) ticket.cardBrand = cardBrand;
+          if (cardLast4) ticket.cardLast4 = cardLast4;
           saveDB(db);
           createdNewTicket = true;
         }
@@ -717,8 +763,19 @@ const server = http.createServer(async (req, res) => {
 
       // Send notifications outside the lock only for newly confirmed tickets
       if (createdNewTicket && ticket) {
-        sendTicketReceipt(ticket, { ...emailConfig, venmoUsername: smsConfig.venmoUsername }, BASE_URL).catch(() => {});
-        sendSmsReceipt(ticket, smsConfig, BASE_URL).catch(() => {});
+        sendTicketReceipt(ticket, { ...emailConfig, venmoUsername: smsConfig.venmoUsername }, BASE_URL)
+          .then(r => updateTicketFields(ticket.ticketId, {
+            emailStatus: r.simulated ? 'SIMULATED' : 'SENT',
+            emailSentAt: new Date().toISOString(),
+            emailProvider: r.provider || 'simulated',
+          }))
+          .catch(e => updateTicketFields(ticket.ticketId, {
+            emailStatus: 'FAILED',
+            emailError: e.message,
+          }));
+        sendSmsReceipt(ticket, smsConfig, BASE_URL)
+          .then(r => { if (!r.skipped) updateTicketFields(ticket.ticketId, { smsStatus: 'SENT', smsSentAt: new Date().toISOString() }); })
+          .catch(e => updateTicketFields(ticket.ticketId, { smsStatus: 'FAILED', smsError: e.message }));
       }
     }
 
@@ -998,6 +1055,33 @@ const server = http.createServer(async (req, res) => {
         }
 
         const tier = info.currentTier;
+        const cleanName = name.trim();
+        const cleanEmail = email.trim().toLowerCase();
+        const cleanPhone = (phone || '').trim();
+
+        // Deduplicate accidental double-clicks: if same buyer (email + name) created a VENMO_PENDING
+        // reservation for this exact tier within the last 15 minutes, reuse it instead of adding duplicates.
+        const dedupeCutoff = Date.now() - 15 * 60 * 1000;
+        const existingPending = (db.tickets || []).find(t =>
+          t.paymentStatus === 'VENMO_PENDING' &&
+          t.tier === tier.name &&
+          (t.buyerEmail || '').toLowerCase() === cleanEmail &&
+          (t.buyerName || '').trim().toLowerCase() === cleanName.toLowerCase() &&
+          Date.parse(t.purchasedAt || 0) >= dedupeCutoff
+        );
+        if (existingPending) {
+          if (cleanPhone && !existingPending.buyerPhone) {
+            existingPending.buyerPhone = cleanPhone;
+            saveDB(db);
+          }
+          console.log(`[DEDUPE] Reusing pending Venmo ticket ${existingPending.ticketId} for ${cleanEmail}`);
+          return {
+            ticket: existingPending,
+            tierPrice: existingPending.price,
+            emailConfig: db.config?.email || {},
+            venmoUser: db.config?.venmoUsername || VENMO_USERNAME,
+          };
+        }
 
         const ticketId = 'SLB-' + crypto.randomBytes(6).toString('hex').toUpperCase();
         const securityToken = crypto.randomBytes(16).toString('hex');
@@ -1005,9 +1089,9 @@ const server = http.createServer(async (req, res) => {
         const newTicket = {
           ticketId,
           securityToken,
-          buyerName: name.trim(),
-          buyerEmail: email.trim().toLowerCase(),
-          buyerPhone: (phone || '').trim(),
+          buyerName: cleanName,
+          buyerEmail: cleanEmail,
+          buyerPhone: cleanPhone,
           tier: tier.name,
           price: tier.price,
           cardBrand: cardBrand || '',
@@ -1224,6 +1308,8 @@ const server = http.createServer(async (req, res) => {
       refundedCount,
       venmoUsername: venmoUser,
       currentTier: info.currentTier,
+      paidInTier: info.paidInTier,
+      remainingInTier: info.remainingInTier,
       tiers: info.tiers,
       tierPaused: info.tierPaused,
       maxActiveTierIndex: info.maxActiveTierIndex,
@@ -1414,7 +1500,8 @@ const server = http.createServer(async (req, res) => {
       return res.end(JSON.stringify({ success: false, error: 'Stripe secret key is not configured.' }));
     }
     try {
-      const lineItem = await getStripeLineItem('Diagnostic Test', 15);
+      const diagTier = getCurrentTierInfo(db_chk).currentTier;
+      const lineItem = await getStripeLineItem(`Diagnostic Test (${diagTier.name})`, diagTier.price || 20);
       const session = await stripeRequest('POST', '/v1/checkout/sessions', {
         mode: 'payment',
         managed_payments: { enabled: 'false' },

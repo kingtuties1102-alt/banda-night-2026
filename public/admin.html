@@ -840,13 +840,16 @@
         document.getElementById('statTotalSold').textContent = data.totalSold;
         document.getElementById('statCheckedIn').textContent = data.checkedInCount;
 
-        // Show tier status — if paused, flag it clearly
+        // Show tier status — if paused, flag it clearly; show private capacity progress to organizers
         const tierEl = document.getElementById('statCurrentTier');
+        const capTxt = (data.currentTier && typeof data.paidInTier === 'number')
+          ? (data.currentTier.limit ? ` (${data.paidInTier}/${data.currentTier.limit})` : ` (${data.paidInTier} paid)`)
+          : '';
         if (data.tierPaused) {
           tierEl.textContent = `${data.currentTier.name} — COMING SOON`;
           tierEl.style.color = '#fbbf24';
         } else {
-          tierEl.textContent = `${data.currentTier.name} ($${data.currentTier.price})`;
+          tierEl.textContent = `${data.currentTier.name} ($${data.currentTier.price})${capTxt}`;
           tierEl.style.color = '';
         }
         updateTierDropUI(data);
@@ -1503,6 +1506,15 @@
       }
     }
 
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
     function renderTable(tickets) {
       const tbody = document.getElementById('ticketTbody');
       if (!tickets.length) {
@@ -1514,6 +1526,11 @@
         const isVenmo = (t.method || '').toUpperCase() === 'VENMO';
         const isPending = t.paymentStatus === 'VENMO_PENDING';
         const isRefunded = t.paymentStatus === 'REFUNDED';
+        const safeId = escapeHtml(t.ticketId);
+        const safeName = escapeHtml(t.buyerName);
+        const safeEmail = escapeHtml(t.buyerEmail);
+        const safeTier = escapeHtml(t.tier);
+        const safeErr = escapeHtml(t.emailError || 'Failed to send');
 
         let statusHtml = '';
         if (isRefunded) {
@@ -1521,19 +1538,19 @@
         } else if (isPending) {
           statusHtml = `
             <span class="badge badge-venmo-pending">⏳ PENDING</span>
-            <button class="btn-confirm-pay" onclick="confirmVenmoPayment('${t.ticketId}')" title="Mark as confirmed">Confirm</button>
-            <button class="btn-refund-pay" onclick="refundTicket('${t.ticketId}', '${t.buyerName}')" title="Void ticket">Void</button>
+            <button class="btn-confirm-pay" data-id="${safeId}" onclick="confirmVenmoPayment(this.dataset.id)" title="Mark as confirmed">Confirm</button>
+            <button class="btn-refund-pay" data-id="${safeId}" data-name="${safeName}" onclick="refundTicket(this.dataset.id, this.dataset.name)" title="Void ticket">Void</button>
           `;
         } else {
           statusHtml = `
             <span class="badge badge-paid">✅ PAID</span>
-            <button class="btn-refund-pay" onclick="refundTicket('${t.ticketId}', '${t.buyerName}')" title="Void ticket & mark refunded">Refund</button>
+            <button class="btn-refund-pay" data-id="${safeId}" data-name="${safeName}" onclick="refundTicket(this.dataset.id, this.dataset.name)" title="Void ticket & mark refunded">Refund</button>
           `;
         }
 
         const methodBadge = isVenmo 
           ? `<span class="badge badge-method" style="border-color:#38bdf8; color:#7dd3fc;">📱 VENMO</span>`
-          : `<span class="badge badge-method">💳 CARD (${t.cardBrand || 'Visa'} ••${t.cardLast4 || '42'})</span>`;
+          : `<span class="badge badge-method">💳 CARD (${escapeHtml(t.cardBrand || 'Card')}${t.cardLast4 ? ' ••' + escapeHtml(t.cardLast4) : ''})</span>`;
 
         let doorStatusHtml = '';
         if (isRefunded) {
@@ -1551,26 +1568,28 @@
         } else if (t.emailStatus === 'SIMULATED') {
           emailHtml = `<span class="badge badge-wait" title="Recorded in simulation mode">📧 Simulated</span>`;
         } else if (t.emailStatus === 'FAILED') {
-          emailHtml = `<span class="badge badge-refunded" title="${t.emailError || 'Failed to send'}">❌ Failed</span>`;
+          emailHtml = `<span class="badge badge-refunded" title="${safeErr}">❌ Failed</span>`;
+        } else if (t.emailStatus === 'PENDING_PAYMENT') {
+          emailHtml = `<span class="badge badge-wait" title="Ticket email held until Venmo is confirmed">⏳ Awaiting Pay</span>`;
         } else {
           emailHtml = `<span class="badge badge-wait">⏳ Queued</span>`;
         }
         emailHtml += `
-          <button class="btn-resend-email" onclick="adminResendEmail('${t.ticketId}', '${t.buyerEmail}')" title="Send email receipt">📧 Resend</button>
-          <a href="/ticket.html?id=${t.ticketId}" target="_blank" class="btn-view-pass" title="View attendee pass">🎟️ Pass</a>
+          <button class="btn-resend-email" data-id="${safeId}" data-email="${safeEmail}" onclick="adminResendEmail(this.dataset.id, this.dataset.email)" title="Send email receipt">📧 Resend</button>
+          <a href="/ticket.html?id=${encodeURIComponent(t.ticketId || '')}" target="_blank" class="btn-view-pass" title="View attendee pass">🎟️ Pass</a>
         `;
 
         return `
         <tr style="${isRefunded ? 'opacity: 0.6; text-decoration: line-through;' : ''}">
           <td style="color:#94a3b8;">${tickets.length - idx}</td>
-          <td><strong>${t.buyerName}</strong></td>
-          <td style="color:#cbd5e1;">${t.buyerEmail}</td>
-          <td><span class="badge badge-tier">${t.tier}</span></td>
+          <td><strong>${safeName}</strong></td>
+          <td style="color:#cbd5e1;">${safeEmail}</td>
+          <td><span class="badge badge-tier">${safeTier}</span></td>
           <td style="font-weight:700; color:#facc15;">$${t.price}</td>
           <td>${methodBadge}</td>
           <td style="text-decoration:none;">${statusHtml}</td>
           <td style="text-decoration:none; white-space:nowrap;">${emailHtml}</td>
-          <td style="font-family:monospace; color:#c084fc;">${t.ticketId}</td>
+          <td style="font-family:monospace; color:#c084fc;">${safeId}</td>
           <td style="font-size:0.8rem; color:#94a3b8;">${new Date(t.purchasedAt).toLocaleString()}</td>
           <td style="text-decoration:none;">${doorStatusHtml}</td>
         </tr>
