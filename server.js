@@ -110,7 +110,7 @@ function stripeRequest(method, path, body, apiVersion) {
  * Create or retrieve a Stripe Product for a given tier.
  * Uses inline price_data per checkout session so each tier has the correct price.
  */
-async function getStripeLineItem(tierName, priceInDollars) {
+async function getStripeLineItem(tierName, priceInDollars, quantity = 1) {
   // Use inline price_data so each tier gets the correct price dynamically
   return {
     price_data: {
@@ -121,8 +121,175 @@ async function getStripeLineItem(tierName, priceInDollars) {
         description: 'Sigma Lambda Beta · Sigma Gamma Chapter · Saturday, January 9th, 2027 · Doors 9:00 PM PST',
       },
     },
-    quantity: 1,
+    quantity: Math.max(1, Math.min(2, parseInt(quantity, 10) || 1)),
   };
+}
+
+function parseOrderQuantity(raw) {
+  const n = parseInt(raw, 10);
+  if (Number.isNaN(n) || n < 1) return 1;
+  return Math.min(2, n);
+}
+
+function buildOrderTickets({
+  qty,
+  buyerName,
+  guestName = '',
+  buyerEmail,
+  buyerPhone = '',
+  tier,
+  paymentStatus,
+  method,
+  emailStatus,
+  stripeSessionId = null,
+}) {
+  const now = new Date().toISOString();
+  const orderGroupId = qty > 1 ? ('ORD-' + crypto.randomBytes(5).toString('hex').toUpperCase()) : null;
+  const cleanGuest = (guestName || '').trim();
+  const tickets = [];
+
+  for (let i = 0; i < qty; i++) {
+    const attendeeName = i === 0
+      ? buyerName
+      : (cleanGuest || `${buyerName} (Guest ${i + 1})`);
+    const ticket = {
+      ticketId: 'SLB-' + crypto.randomBytes(6).toString('hex').toUpperCase(),
+      securityToken: crypto.randomBytes(16).toString('hex'),
+      buyerName: attendeeName,
+      buyerEmail,
+      buyerPhone,
+      tier: tier.name,
+      price: tier.price,
+      cardBrand: '',
+      cardLast4: '',
+      purchasedAt: now,
+      checkedIn: false,
+      checkedInAt: null,
+      paymentStatus,
+      method,
+      emailStatus,
+      emailSentAt: null,
+      emailError: null,
+    };
+    if (orderGroupId) {
+      ticket.orderGroupId = orderGroupId;
+      ticket.orderSize = qty;
+      ticket.orderIndex = i + 1;
+      ticket.orderTotal = tier.price * qty;
+    }
+    if (stripeSessionId) ticket.stripeSessionId = stripeSessionId;
+    tickets.push(ticket);
+  }
+  return { orderGroupId, tickets };
+}
+
+function updateOrderTicketFields(ticketIds, updates) {
+  const idSet = new Set(ticketIds);
+  return withDBLock((lockedDb) => {
+    let changed = false;
+    for (const t of lockedDb.tickets || []) {
+      if (idSet.has(t.ticketId)) {
+        Object.assign(t, updates);
+        changed = true;
+      }
+    }
+    if (changed) saveDB(lockedDb);
+  }).catch(err => console.error('[DB Lock] updateOrderTicketFields error:', err));
+}
+
+function finalizeStripeSessionTickets(db, session, cardBrand, cardLast4) {
+  if (!db.pendingSessions) db.pendingSessions = {};
+  const sessionId = session.id;
+  const existing = (db.tickets || []).filter(t => t.stripeSessionId === sessionId);
+  if (existing.length > 0) {
+    let updated = false;
+    for (const t of existing) {
+      if (t.paymentStatus !== 'PAID') {
+        t.paymentStatus = 'PAID';
+        t.paidAt = t.paidAt || new Date().toISOString();
+        updated = true;
+      }
+      if (cardBrand && !t.cardBrand) { t.cardBrand = cardBrand; updated = true; }
+      if (cardLast4 && !t.cardLast4) { t.cardLast4 = cardLast4; updated = true; }
+    }
+    if (updated) saveDB(db);
+    return { tickets: existing, created: false };
+  }
+
+  const pending = db.pendingSessions[sessionId];
+  const now = new Date().toISOString();
+  let createdTickets = [];
+
+  if (pending && Array.isArray(pending.tickets) && pending.tickets.length > 0) {
+    createdTickets = pending.tickets.map(pt => ({
+      ...pt,
+      securityToken: pt.securityToken || crypto.randomBytes(16).toString('hex'),
+      purchasedAt: pt.purchasedAt || now,
+      paymentStatus: 'PAID',
+      paidAt: now,
+      cardBrand: cardBrand || pt.cardBrand || '',
+      cardLast4: cardLast4 || pt.cardLast4 || '',
+      stripeSessionId: sessionId,
+      method: 'CARD',
+      emailStatus: 'SENDING',
+    }));
+  } else if (pending) {
+    createdTickets = [{
+      ...pending,
+      securityToken: pending.securityToken || crypto.randomBytes(16).toString('hex'),
+      purchasedAt: pending.purchasedAt || now,
+      paymentStatus: 'PAID',
+      paidAt: now,
+      cardBrand: cardBrand || pending.cardBrand || '',
+      cardLast4: cardLast4 || pending.cardLast4 || '',
+      stripeSessionId: sessionId,
+      method: 'CARD',
+      emailStatus: 'SENDING',
+    }];
+  } else {
+    const curTier = getCurrentTierInfo(db).currentTier;
+    const paidDollars = session.amount_total ? Math.round(session.amount_total / 100) : curTier.price;
+    const inferredQty = curTier.price > 0 ? Math.max(1, Math.min(2, Math.round(paidDollars / curTier.price) || 1)) : 1;
+    createdTickets = buildOrderTickets({
+      qty: inferredQty,
+      buyerName: session.customer_details?.name || 'Attendee',
+      buyerEmail: (session.customer_details?.email || '').toLowerCase(),
+      tier: curTier,
+      paymentStatus: 'PAID',
+      method: 'CARD',
+      emailStatus: 'SENDING',
+      stripeSessionId: sessionId,
+    }).tickets.map(t => ({ ...t, paidAt: now, cardBrand, cardLast4 }));
+  }
+
+  db.tickets.push(...createdTickets);
+  delete db.pendingSessions[sessionId];
+  saveDB(db);
+  return { tickets: createdTickets, created: true };
+}
+
+function dispatchOrderNotifications(tickets, emailConfig, smsConfig) {
+  if (!tickets || !tickets.length) return;
+  const ids = tickets.map(t => t.ticketId);
+  sendTicketReceipt(tickets, {
+    ...emailConfig,
+    venmoUsername: smsConfig?.venmoUsername || VENMO_USERNAME,
+  }, BASE_URL)
+    .then(r => updateOrderTicketFields(ids, {
+      emailStatus: r.simulated ? 'SIMULATED' : 'SENT',
+      emailSentAt: new Date().toISOString(),
+      emailProvider: r.provider || 'simulated',
+    }))
+    .catch(e => updateOrderTicketFields(ids, {
+      emailStatus: 'FAILED',
+      emailError: e.message,
+    }));
+
+  if (tickets[0].buyerPhone) {
+    sendSmsReceipt(tickets[0], smsConfig, BASE_URL)
+      .then(r => { if (!r.skipped) updateOrderTicketFields(ids, { smsStatus: 'SENT', smsSentAt: new Date().toISOString() }); })
+      .catch(e => updateOrderTicketFields(ids, { smsStatus: 'FAILED', smsError: e.message }));
+  }
 }
 
 /**
@@ -587,8 +754,19 @@ const server = http.createServer(async (req, res) => {
       const currentTier = tierInfo.currentTier;
       const tierPrice = currentTier.price;
       const tierName = currentTier.name;
+      const qty = parseOrderQuantity(body.quantity);
+
+      if (tierInfo.remainingInTier !== 'Unlimited' && qty > tierInfo.remainingInTier) {
+        res.writeHead(409, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({
+          error: tierInfo.remainingInTier === 1
+            ? 'Only 1 ticket remaining in this tier! Switch quantity to 1 to continue.'
+            : 'Not enough tickets remaining in this tier.',
+        }));
+      }
 
       const buyerName = (body.name || body.buyerName || '').trim();
+      const guestName = (body.guestName || '').trim();
       const buyerEmail = (body.email || body.buyerEmail || body.customer_email || '').trim().toLowerCase();
       const buyerPhone = (body.phone || body.buyerPhone || '').trim();
 
@@ -601,11 +779,21 @@ const server = http.createServer(async (req, res) => {
         return res.end(JSON.stringify({ error: 'Please enter a valid email address.' }));
       }
 
-      const ticketId = body.ticketId || ('SLB-' + crypto.randomBytes(6).toString('hex').toUpperCase());
-      const securityToken = crypto.randomBytes(16).toString('hex');
+      const orderData = buildOrderTickets({
+        qty,
+        buyerName,
+        guestName,
+        buyerEmail,
+        buyerPhone,
+        tier: currentTier,
+        paymentStatus: 'STRIPE_PENDING',
+        method: 'CARD',
+        emailStatus: 'SENDING',
+      });
+      const primaryTicket = orderData.tickets[0];
 
-      // 2. Build line item with correct tier name and price
-      const lineItem = await getStripeLineItem(tierName, tierPrice);
+      // 2. Build line item with correct tier name, price, and quantity (max 2)
+      const lineItem = await getStripeLineItem(tierName, tierPrice, qty);
 
       // 3. Create hosted Checkout Session (standard instant card checkout — verifies funds in real time)
       const sessionParams = {
@@ -620,7 +808,7 @@ const server = http.createServer(async (req, res) => {
 
       const session = await stripeRequest('POST', '/v1/checkout/sessions', sessionParams);
 
-      // 4. Persist pending ticket keyed by Stripe session ID (prune expired >24h pending sessions)
+      // 4. Persist pending ticket(s) keyed by Stripe session ID (prune expired >24h pending sessions)
       await withDBLock((lockedDb) => {
         if (!lockedDb.pendingSessions) lockedDb.pendingSessions = {};
         const cutoff = Date.now() - 24 * 60 * 60 * 1000;
@@ -629,18 +817,10 @@ const server = http.createServer(async (req, res) => {
           if (!ts || ts < cutoff) delete lockedDb.pendingSessions[sid];
         }
         lockedDb.pendingSessions[session.id] = {
-          ticketId,
-          securityToken,
-          buyerName,
-          buyerEmail,
-          buyerPhone,
-          tier: tierName,
-          price: tierPrice,
-          purchasedAt: new Date().toISOString(),
-          checkedIn: false,
-          checkedInAt: null,
-          paymentStatus: 'STRIPE_PENDING',
-          method: 'CARD',
+          ...primaryTicket,
+          quantity: qty,
+          orderGroupId: orderData.orderGroupId,
+          tickets: orderData.tickets,
           stripeSessionId: session.id,
         };
         saveDB(lockedDb);
@@ -650,7 +830,8 @@ const server = http.createServer(async (req, res) => {
       return res.end(JSON.stringify({
         url: session.url,
         id: session.id,
-        ticketId,
+        ticketId: primaryTicket.ticketId,
+        quantity: qty,
       }));
     } catch (err) {
       console.error('[STRIPE ERROR] create-checkout-session:', err.message);
@@ -719,39 +900,11 @@ const server = http.createServer(async (req, res) => {
       }
 
       // --- MUTEX: prevent duplicate ticket creation from simultaneous webhooks ---
-      let ticket;
-      let createdNewTicket = false;
+      let finalized = { tickets: [], created: false };
       let emailConfig;
       let smsConfig;
       await withDBLock((db) => {
-        if (!db.pendingSessions) db.pendingSessions = {};
-
-        ticket = (db.tickets || []).find(t => t.stripeSessionId === sessionId);
-        if (!ticket && db.pendingSessions[sessionId]) {
-          const pending = db.pendingSessions[sessionId];
-          ticket = {
-            ...pending,
-            paymentStatus: 'PAID',
-            paidAt: new Date().toISOString(),
-            cardBrand: cardBrand || pending.cardBrand || '',
-            cardLast4: cardLast4 || pending.cardLast4 || '',
-            stripeSessionId: sessionId,
-            method: 'CARD',
-            emailStatus: 'SENDING',
-          };
-          db.tickets.push(ticket);
-          delete db.pendingSessions[sessionId];
-          saveDB(db);
-          createdNewTicket = true;
-          console.log(`[MUTEX] Webhook ticket ${ticket.ticketId} written (total: ${db.tickets.length})`);
-        } else if (ticket && ticket.paymentStatus !== 'PAID') {
-          ticket.paymentStatus = 'PAID';
-          ticket.paidAt = ticket.paidAt || new Date().toISOString();
-          if (cardBrand) ticket.cardBrand = cardBrand;
-          if (cardLast4) ticket.cardLast4 = cardLast4;
-          saveDB(db);
-          createdNewTicket = true;
-        }
+        finalized = finalizeStripeSessionTickets(db, session, cardBrand, cardLast4);
         emailConfig = db.config?.email || {};
         smsConfig = {
           twilioAccountSid: db.config?.twilio?.accountSid || TWILIO_ACCOUNT_SID,
@@ -761,21 +914,8 @@ const server = http.createServer(async (req, res) => {
         };
       });
 
-      // Send notifications outside the lock only for newly confirmed tickets
-      if (createdNewTicket && ticket) {
-        sendTicketReceipt(ticket, { ...emailConfig, venmoUsername: smsConfig.venmoUsername }, BASE_URL)
-          .then(r => updateTicketFields(ticket.ticketId, {
-            emailStatus: r.simulated ? 'SIMULATED' : 'SENT',
-            emailSentAt: new Date().toISOString(),
-            emailProvider: r.provider || 'simulated',
-          }))
-          .catch(e => updateTicketFields(ticket.ticketId, {
-            emailStatus: 'FAILED',
-            emailError: e.message,
-          }));
-        sendSmsReceipt(ticket, smsConfig, BASE_URL)
-          .then(r => { if (!r.skipped) updateTicketFields(ticket.ticketId, { smsStatus: 'SENT', smsSentAt: new Date().toISOString() }); })
-          .catch(e => updateTicketFields(ticket.ticketId, { smsStatus: 'FAILED', smsError: e.message }));
+      if (finalized.created && finalized.tickets.length > 0) {
+        dispatchOrderNotifications(finalized.tickets, emailConfig, smsConfig);
       }
     }
 
@@ -794,12 +934,14 @@ const server = http.createServer(async (req, res) => {
     }
 
     const db = loadDB();
-    if (!db.pendingSessions) db.pendingSessions = {};
-
-    let ticket = (db.tickets || []).find(t => t.stripeSessionId === sessionId);
-    if (ticket && ticket.paymentStatus === 'PAID') {
+    const existingList = (db.tickets || []).filter(t => t.stripeSessionId === sessionId);
+    if (existingList.length > 0 && existingList.every(t => t.paymentStatus === 'PAID')) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ success: true, ticket: { ...ticket, name: ticket.buyerName } }));
+      return res.end(JSON.stringify({
+        success: true,
+        ticket: { ...existingList[0], name: existingList[0].buyerName },
+        tickets: existingList.map(t => ({ ...t, name: t.buyerName })),
+      }));
     }
 
     try {
@@ -815,47 +957,12 @@ const server = http.createServer(async (req, res) => {
           } catch (_) {}
         }
 
-        let createdNewTicket = false;
+        let finalized = { tickets: [], created: false };
         let emailConfig;
         let smsConfig;
 
         await withDBLock((lockedDb) => {
-          if (!lockedDb.pendingSessions) lockedDb.pendingSessions = {};
-          ticket = (lockedDb.tickets || []).find(t => t.stripeSessionId === sessionId);
-
-          if (!ticket) {
-            const curTier = getCurrentTierInfo(lockedDb).currentTier;
-            const pending = lockedDb.pendingSessions[sessionId] || {
-              ticketId: 'SLB-' + crypto.randomBytes(6).toString('hex').toUpperCase(),
-              securityToken: crypto.randomBytes(16).toString('hex'),
-              buyerName: session.customer_details?.name || 'Attendee',
-              buyerEmail: session.customer_details?.email || '',
-              tier: curTier.name,
-              price: curTier.price,
-              purchasedAt: new Date().toISOString(),
-            };
-
-            ticket = {
-              ...pending,
-              securityToken: pending.securityToken || crypto.randomBytes(16).toString('hex'),
-              purchasedAt: pending.purchasedAt || new Date().toISOString(),
-              paymentStatus: 'PAID',
-              paidAt: new Date().toISOString(),
-              stripeSessionId: sessionId,
-              cardBrand: cardBrand || pending.cardBrand || '',
-              cardLast4: cardLast4 || pending.cardLast4 || '',
-              method: 'CARD',
-            };
-            lockedDb.tickets.push(ticket);
-            delete lockedDb.pendingSessions[sessionId];
-            saveDB(lockedDb);
-            createdNewTicket = true;
-          } else if (ticket.paymentStatus !== 'PAID') {
-            ticket.paymentStatus = 'PAID';
-            ticket.paidAt = ticket.paidAt || new Date().toISOString();
-            saveDB(lockedDb);
-          }
-
+          finalized = finalizeStripeSessionTickets(lockedDb, session, cardBrand, cardLast4);
           emailConfig = lockedDb.config?.email || {};
           smsConfig = {
             twilioAccountSid: lockedDb.config?.twilio?.accountSid || TWILIO_ACCOUNT_SID,
@@ -865,37 +972,17 @@ const server = http.createServer(async (req, res) => {
           };
         });
 
-        if (createdNewTicket && ticket) {
-          sendTicketReceipt(ticket, {
-            ...emailConfig,
-            venmoUsername: smsConfig.venmoUsername,
-          }, BASE_URL)
-            .then(r => {
-              withDBLock((lockedDb) => {
-                const tRef = lockedDb.tickets.find(x => x.ticketId === ticket.ticketId);
-                if (tRef) {
-                  tRef.emailStatus = r.simulated ? 'SIMULATED' : 'SENT';
-                  tRef.emailSentAt = new Date().toISOString();
-                  saveDB(lockedDb);
-                }
-              }).catch(() => {});
-            })
-            .catch(e => {
-              withDBLock((lockedDb) => {
-                const tRef = lockedDb.tickets.find(x => x.ticketId === ticket.ticketId);
-                if (tRef) {
-                  tRef.emailStatus = 'FAILED';
-                  tRef.emailError = e.message;
-                  saveDB(lockedDb);
-                }
-              }).catch(() => {});
-            });
-
-          sendSmsReceipt(ticket, smsConfig, BASE_URL).catch(() => {});
+        if (finalized.created && finalized.tickets.length > 0) {
+          dispatchOrderNotifications(finalized.tickets, emailConfig, smsConfig);
         }
 
+        const primary = finalized.tickets[0];
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({ success: true, ticket: { ...ticket, name: ticket.buyerName } }));
+        return res.end(JSON.stringify({
+          success: true,
+          ticket: primary ? { ...primary, name: primary.buyerName } : null,
+          tickets: finalized.tickets.map(t => ({ ...t, name: t.buyerName })),
+        }));
       } else {
         res.writeHead(402, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ error: 'Payment has not been completed.' }));
@@ -919,10 +1006,10 @@ const server = http.createServer(async (req, res) => {
 
     // Quick read-only check first (outside lock, idempotent fast path)
     const dbCheck = loadDB();
-    const existing = dbCheck.tickets.find(t => t.stripeSessionId === session_id);
-    if (existing) {
+    const existingList = (dbCheck.tickets || []).filter(t => t.stripeSessionId === session_id);
+    if (existingList.length > 0) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ success: true, ticket: existing }));
+      return res.end(JSON.stringify({ success: true, ticket: existingList[0], tickets: existingList }));
     }
     if (!dbCheck.pendingSessions?.[session_id]) {
       res.writeHead(404, { 'Content-Type': 'application/json' });
@@ -948,37 +1035,11 @@ const server = http.createServer(async (req, res) => {
         } catch (_) { /* non-fatal */ }
       }
 
-      // --- MUTEX: serialize ticket finalization to prevent duplicate writes ---
-      let ticket;
-      let createdNewTicket = false;
+      let finalized = { tickets: [], created: false };
       let emailConfig;
       let smsConfig;
       await withDBLock((db) => {
-        if (!db.pendingSessions) db.pendingSessions = {};
-
-        // Double-check inside lock (another request may have beaten us here)
-        const alreadyDone = db.tickets.find(t => t.stripeSessionId === session_id);
-        if (alreadyDone) { ticket = alreadyDone; return; }
-
-        const pending = db.pendingSessions[session_id];
-        if (!pending) { return; } // Session was cleaned up between checks
-
-        ticket = {
-          ...pending,
-          paymentStatus: 'PAID',
-          paidAt: new Date().toISOString(),
-          cardBrand,
-          cardLast4,
-          stripeSessionId: session_id,
-          method: 'CARD',
-        };
-
-        db.tickets.push(ticket);
-        delete db.pendingSessions[session_id];
-        saveDB(db);
-        createdNewTicket = true;
-        console.log(`[MUTEX] checkout-complete ticket ${ticket.ticketId} written (total: ${db.tickets.length})`);
-
+        finalized = finalizeStripeSessionTickets(db, session, cardBrand, cardLast4);
         emailConfig = db.config?.email || {};
         smsConfig = {
           twilioAccountSid: db.config?.twilio?.accountSid || TWILIO_ACCOUNT_SID,
@@ -988,23 +1049,17 @@ const server = http.createServer(async (req, res) => {
         };
       });
 
-      if (!ticket) {
+      if (!finalized.tickets.length) {
         res.writeHead(404, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ error: 'Session not found or already processed.' }));
       }
 
-      // Send email + SMS receipts outside the lock (only if newly created)
-      if (createdNewTicket && emailConfig) {
-        sendTicketReceipt(ticket, { ...emailConfig, venmoUsername: smsConfig?.venmoUsername || VENMO_USERNAME }, BASE_URL)
-          .then(r => updateTicketFields(ticket.ticketId, { emailStatus: r.simulated ? 'SIMULATED' : 'SENT', emailSentAt: new Date().toISOString() }))
-          .catch(e => updateTicketFields(ticket.ticketId, { emailStatus: 'FAILED', emailError: e.message }));
-        sendSmsReceipt(ticket, smsConfig, BASE_URL)
-          .then(r => { if (!r.skipped) updateTicketFields(ticket.ticketId, { smsStatus: 'SENT', smsSentAt: new Date().toISOString() }); })
-          .catch(e => updateTicketFields(ticket.ticketId, { smsStatus: 'FAILED', smsError: e.message }));
+      if (finalized.created) {
+        dispatchOrderNotifications(finalized.tickets, emailConfig, smsConfig);
       }
 
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ success: true, ticket }));
+      return res.end(JSON.stringify({ success: true, ticket: finalized.tickets[0], tickets: finalized.tickets }));
     } catch (err) {
       console.error('[STRIPE ERROR] checkout-complete:', err.message);
       res.writeHead(500, { 'Content-Type': 'application/json' });
@@ -1055,63 +1110,69 @@ const server = http.createServer(async (req, res) => {
         }
 
         const tier = info.currentTier;
+        const qty = parseOrderQuantity(body.quantity);
+        if (info.remainingInTier !== 'Unlimited' && qty > info.remainingInTier) {
+          throw Object.assign(new Error(
+            info.remainingInTier === 1
+              ? 'Only 1 ticket remaining in this tier! Switch quantity to 1 to continue.'
+              : 'Not enough tickets remaining in this tier.'
+          ), { statusCode: 409 });
+        }
+
         const cleanName = name.trim();
+        const guestName = (body.guestName || '').trim();
         const cleanEmail = email.trim().toLowerCase();
         const cleanPhone = (phone || '').trim();
 
-        // Deduplicate accidental double-clicks: if same buyer (email + name) created a VENMO_PENDING
-        // reservation for this exact tier within the last 15 minutes, reuse it instead of adding duplicates.
+        // Deduplicate accidental double-clicks: if same buyer (email + primary name + qty) created
+        // VENMO_PENDING reservations for this exact tier within the last 15 minutes, reuse them.
         const dedupeCutoff = Date.now() - 15 * 60 * 1000;
-        const existingPending = (db.tickets || []).find(t =>
+        const matchingLead = (db.tickets || []).find(t =>
           t.paymentStatus === 'VENMO_PENDING' &&
           t.tier === tier.name &&
+          (t.orderSize || 1) === qty &&
+          (t.orderIndex || 1) === 1 &&
           (t.buyerEmail || '').toLowerCase() === cleanEmail &&
           (t.buyerName || '').trim().toLowerCase() === cleanName.toLowerCase() &&
           Date.parse(t.purchasedAt || 0) >= dedupeCutoff
         );
-        if (existingPending) {
-          if (cleanPhone && !existingPending.buyerPhone) {
-            existingPending.buyerPhone = cleanPhone;
+        if (matchingLead) {
+          const existingOrder = matchingLead.orderGroupId
+            ? db.tickets.filter(t => t.orderGroupId === matchingLead.orderGroupId && t.paymentStatus === 'VENMO_PENDING')
+            : [matchingLead];
+          if (cleanPhone) {
+            for (const et of existingOrder) {
+              if (!et.buyerPhone) et.buyerPhone = cleanPhone;
+            }
             saveDB(db);
           }
-          console.log(`[DEDUPE] Reusing pending Venmo ticket ${existingPending.ticketId} for ${cleanEmail}`);
+          console.log(`[DEDUPE] Reusing ${existingOrder.length}x pending Venmo order ${matchingLead.ticketId} for ${cleanEmail}`);
           return {
-            ticket: existingPending,
-            tierPrice: existingPending.price,
+            tickets: existingOrder,
+            tierPrice: matchingLead.price,
             emailConfig: db.config?.email || {},
             venmoUser: db.config?.venmoUsername || VENMO_USERNAME,
           };
         }
 
-        const ticketId = 'SLB-' + crypto.randomBytes(6).toString('hex').toUpperCase();
-        const securityToken = crypto.randomBytes(16).toString('hex');
-
-        const newTicket = {
-          ticketId,
-          securityToken,
+        const orderData = buildOrderTickets({
+          qty,
           buyerName: cleanName,
+          guestName,
           buyerEmail: cleanEmail,
           buyerPhone: cleanPhone,
-          tier: tier.name,
-          price: tier.price,
-          cardBrand: cardBrand || '',
-          cardLast4: cardLast4 || '',
-          purchasedAt: new Date().toISOString(),
-          checkedIn: false,
-          checkedInAt: null,
-          paymentStatus: method === 'venmo' ? 'VENMO_PENDING' : 'PAID',
-          method: method.toUpperCase(),
-          emailStatus: method === 'venmo' ? 'PENDING_PAYMENT' : 'SENDING',
-          emailSentAt: null,
-          emailError: null,
-        };
+          tier,
+          paymentStatus: 'VENMO_PENDING',
+          method: 'VENMO',
+          emailStatus: 'PENDING_PAYMENT',
+        });
 
-        db.tickets.push(newTicket);
+        db.tickets.push(...orderData.tickets);
         saveDB(db);
-        console.log(`[MUTEX] Ticket ${ticketId} written (total: ${db.tickets.length})`);
+        console.log(`[MUTEX] ${orderData.tickets.length}x Venmo ticket(s) written (${orderData.tickets[0].ticketId}, total: ${db.tickets.length})`);
 
         return {
-          ticket: newTicket,
+          tickets: orderData.tickets,
           tierPrice: tier.price,
           emailConfig: db.config?.email || {},
           venmoUser: db.config?.venmoUsername || VENMO_USERNAME,
@@ -1130,33 +1191,47 @@ const server = http.createServer(async (req, res) => {
       return res.end(JSON.stringify({ error: lockErr.message || 'Server error processing purchase. Please try again.' }));
     }
 
-    const { ticket, tierPrice, venmoUser } = purchaseResult;
+    const { tickets: orderTickets, tierPrice, venmoUser } = purchaseResult;
+    const primary = orderTickets[0];
+    const qty = orderTickets.length;
+    const totalPrice = tierPrice * qty;
 
     // Venmo tickets stay VENMO_PENDING with locked QR and NO email/SMS sent yet.
     // The real ticket email & SMS are sent ONLY after payment is confirmed by admin.
-    console.log(`[PURCHASE] Venmo pending reservation created for ${ticket.ticketId} (${ticket.buyerEmail}) — awaiting payment confirmation before sending pass.`);
+    console.log(`[PURCHASE] ${qty}x Venmo pending reservation created for ${primary.ticketId} (${primary.buyerEmail}) — awaiting payment confirmation.`);
 
-    const venmoNote = `Banda Night - ${ticket.ticketId} - ${ticket.buyerName}`;
-    const venmoDeepLink = `https://venmo.com/${venmoUser}?txn=pay&amount=${tierPrice}&note=${encodeURIComponent(venmoNote)}`;
+    const venmoNote = qty > 1
+      ? `Banda Night - ${qty}x - ${primary.ticketId} - ${primary.buyerName}`
+      : `Banda Night - ${primary.ticketId} - ${primary.buyerName}`;
+    const venmoDeepLink = `https://venmo.com/${venmoUser}?txn=pay&amount=${totalPrice}&note=${encodeURIComponent(venmoNote)}`;
+
+    const serializeTicket = (t) => ({
+      ticketId: t.ticketId,
+      buyerName: t.buyerName,
+      buyerEmail: t.buyerEmail,
+      tier: t.tier,
+      price: t.price,
+      orderGroupId: t.orderGroupId || null,
+      orderSize: t.orderSize || 1,
+      orderIndex: t.orderIndex || 1,
+      orderTotal: t.orderTotal || t.price,
+      cardBrand: t.cardBrand,
+      cardLast4: t.cardLast4,
+      paymentStatus: t.paymentStatus,
+      method: t.method,
+      purchasedAt: t.purchasedAt,
+      securityToken: t.securityToken,
+    });
 
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({
       success: true,
+      quantity: qty,
+      totalPrice,
       venmoDeepLink: method === 'venmo' ? venmoDeepLink : null,
       venmoUsername: venmoUser,
-      ticket: {
-        ticketId: ticket.ticketId,
-        buyerName: ticket.buyerName,
-        buyerEmail: ticket.buyerEmail,
-        tier: ticket.tier,
-        price: ticket.price,
-        cardBrand: ticket.cardBrand,
-        cardLast4: ticket.cardLast4,
-        paymentStatus: ticket.paymentStatus,
-        method: ticket.method,
-        purchasedAt: ticket.purchasedAt,
-        securityToken: ticket.securityToken,
-      },
+      ticket: serializeTicket(primary),
+      tickets: orderTickets.map(serializeTicket),
     }));
   }
 
@@ -1697,6 +1772,17 @@ const server = http.createServer(async (req, res) => {
       return res.end(JSON.stringify({ error: 'Ticket not found.' }));
     }
 
+    const siblingTickets = ticket.orderGroupId
+      ? db.tickets
+          .filter(t => t.orderGroupId === ticket.orderGroupId && t.ticketId !== ticket.ticketId)
+          .map(t => ({
+            ticketId: t.ticketId,
+            buyerName: t.buyerName,
+            orderIndex: t.orderIndex || 2,
+            paymentStatus: t.paymentStatus,
+          }))
+      : [];
+
     // Return safe attendee ticket pass data
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({
@@ -1708,6 +1794,10 @@ const server = http.createServer(async (req, res) => {
         buyerEmail: ticket.buyerEmail,
         tier: ticket.tier,
         price: ticket.price,
+        orderGroupId: ticket.orderGroupId || null,
+        orderSize: ticket.orderSize || 1,
+        orderIndex: ticket.orderIndex || 1,
+        orderTotal: ticket.orderTotal || ticket.price,
         method: ticket.method,
         paymentStatus: ticket.paymentStatus,
         cardBrand: ticket.cardBrand || 'Card',
@@ -1716,13 +1806,14 @@ const server = http.createServer(async (req, res) => {
         checkedIn: Boolean(ticket.checkedIn),
         venmoUsername: db.config?.venmoUsername || VENMO_USERNAME,
       },
+      siblingTickets,
     }));
   }
 
   // --- API: Admin confirm Venmo payment ---
   if (pathname === '/api/admin/confirm-venmo' && req.method === 'POST') {
     const body = await parseBody(req);
-    const { ticketId } = body;
+    const { ticketId, confirmOrder } = body;
 
     if (!ticketId) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -1734,12 +1825,20 @@ const server = http.createServer(async (req, res) => {
       const ticket = db.tickets.find(t => t.ticketId === ticketId);
       if (!ticket) return;
 
-      ticket.paymentStatus = 'PAID';
-      ticket.paidAt = new Date().toISOString();
+      const targets = (confirmOrder && ticket.orderGroupId)
+        ? db.tickets.filter(t => t.orderGroupId === ticket.orderGroupId && t.paymentStatus === 'VENMO_PENDING')
+        : [ticket];
+
+      const paidNow = new Date().toISOString();
+      for (const t of targets) {
+        t.paymentStatus = 'PAID';
+        t.paidAt = t.paidAt || paidNow;
+      }
       saveDB(db);
 
       confirmResult = {
         ticket: { ...ticket },
+        tickets: targets.map(t => ({ ...t })),
         emailConfig: db.config?.email || {},
         smsConfigVenmo: {
           twilioAccountSid: db.config?.twilio?.accountSid || TWILIO_ACCOUNT_SID,
@@ -1755,44 +1854,13 @@ const server = http.createServer(async (req, res) => {
       return res.end(JSON.stringify({ error: 'Ticket not found.' }));
     }
 
-    const { ticket, emailConfig, smsConfigVenmo } = confirmResult;
+    const { ticket, tickets: confirmedTickets, emailConfig, smsConfigVenmo } = confirmResult;
 
-    // Automatically send receipt with activated QR code to attendee now that ticket is paid!
-    sendTicketReceipt(ticket, {
-      ...emailConfig,
-      venmoUsername: smsConfigVenmo.venmoUsername,
-    }, BASE_URL)
-      .then(result => {
-        updateTicketFields(ticket.ticketId, {
-          emailStatus: result.simulated ? 'SIMULATED' : 'SENT',
-          emailSentAt: new Date().toISOString(),
-          emailProvider: result.provider || 'simulated',
-        });
-        console.log(`[RECEIPT] Activated pass emailed to ${ticket.buyerEmail} on Venmo confirm.`);
-      })
-      .catch(e => {
-        console.error('[RECEIPT ERROR] Failed to send activated pass:', e.message);
-        updateTicketFields(ticket.ticketId, {
-          emailStatus: 'FAILED',
-          emailError: e.message,
-        });
-      });
-
-    // Also fire SMS with unlocked QR pass link
-    sendSmsReceipt(ticket, smsConfigVenmo, BASE_URL)
-      .then(r => {
-        if (!r.skipped) {
-          updateTicketFields(ticket.ticketId, { smsStatus: 'SENT', smsSentAt: new Date().toISOString() });
-          console.log(`[SMS] Unlocked QR pass SMS sent to ${ticket.buyerPhone} on Venmo confirm.`);
-        }
-      })
-      .catch(e => {
-        console.error('[SMS ERROR] Venmo confirm SMS failed:', e.message);
-        updateTicketFields(ticket.ticketId, { smsStatus: 'FAILED', smsError: e.message });
-      });
+    // Automatically send receipt with activated QR code(s) to attendee now that ticket(s) are paid!
+    dispatchOrderNotifications(confirmedTickets, emailConfig, smsConfigVenmo);
 
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify({ success: true, ticketId, ticket }));
+    return res.end(JSON.stringify({ success: true, ticketId, ticket, confirmedCount: confirmedTickets.length }));
   }
 
   // --- API: Admin refund / cancel ticket ---

@@ -1451,8 +1451,11 @@
       }
     }
 
-    async function confirmVenmoPayment(ticketId) {
-      if (!confirm(`Confirm Venmo payment for ticket ${ticketId}?`)) return;
+    async function confirmVenmoPayment(ticketId, confirmOrder = false) {
+      const promptMsg = confirmOrder
+        ? `Confirm FULL 2-ticket Venmo order linked to ${ticketId}? (Marks both passes PAID and emails both QR codes)`
+        : `Confirm Venmo payment for ticket ${ticketId}?`;
+      if (!confirm(promptMsg)) return;
 
       try {
         const res = await fetch('/api/admin/confirm-venmo', {
@@ -1461,7 +1464,7 @@
             'Content-Type': 'application/json',
             'x-admin-pin': getAdminPin()
           },
-          body: JSON.stringify({ ticketId }),
+          body: JSON.stringify({ ticketId, confirmOrder }),
         });
         if (res.status === 401) {
           logoutAdmin();
@@ -1533,17 +1536,22 @@
         const safeErr = escapeHtml(t.emailError || 'Failed to send');
 
         let statusHtml = '';
+        const isGroupOrder = Boolean(t.orderGroupId && (t.orderSize || 1) > 1);
+        const orderBadge = isGroupOrder
+          ? `<span class="badge badge-tier" style="margin-left:4px; font-size:0.65rem;" title="Part of ${t.orderSize}-ticket order ($${t.orderTotal || t.price * t.orderSize})">👥 ${t.orderIndex || 1}/${t.orderSize} ($${t.orderTotal || t.price * t.orderSize})</span>`
+          : '';
         if (isRefunded) {
           statusHtml = `<span class="badge badge-refunded">⛔ REFUNDED / VOID</span>`;
         } else if (isPending) {
           statusHtml = `
-            <span class="badge badge-venmo-pending">⏳ PENDING</span>
-            <button class="btn-confirm-pay" data-id="${safeId}" onclick="confirmVenmoPayment(this.dataset.id)" title="Mark as confirmed">Confirm</button>
+            <span class="badge badge-venmo-pending">⏳ PENDING</span>${orderBadge}
+            <button class="btn-confirm-pay" data-id="${safeId}" onclick="confirmVenmoPayment(this.dataset.id, false)" title="Mark this 1 ticket as confirmed">Confirm</button>
+            ${isGroupOrder ? `<button class="btn-confirm-pay" data-id="${safeId}" onclick="confirmVenmoPayment(this.dataset.id, true)" title="Confirm all ${t.orderSize} tickets in this order ($${t.orderTotal || t.price * t.orderSize})" style="background:rgba(56,189,248,0.2); border-color:#38bdf8; color:#bae6fd;">Confirm Both ($${t.orderTotal || t.price * t.orderSize})</button>` : ''}
             <button class="btn-refund-pay" data-id="${safeId}" data-name="${safeName}" onclick="refundTicket(this.dataset.id, this.dataset.name)" title="Void ticket">Void</button>
           `;
         } else {
           statusHtml = `
-            <span class="badge badge-paid">✅ PAID</span>
+            <span class="badge badge-paid">✅ PAID</span>${orderBadge}
             <button class="btn-refund-pay" data-id="${safeId}" data-name="${safeName}" onclick="refundTicket(this.dataset.id, this.dataset.name)" title="Void ticket & mark refunded">Refund</button>
           `;
         }

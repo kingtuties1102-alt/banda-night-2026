@@ -56,6 +56,7 @@
     <div id="content">
       <h1 id="statusTitle">🎉 You're In!</h1>
       <p id="statusMsg">Your ticket to Banda Night 2027 is confirmed.</p>
+      <div id="multiPassesContainer"></div>
       <div class="qr-box" id="qrBox" style="display:none;">
         <div id="ticketQRContainer" style="width:220px; height:220px; display:flex; align-items:center; justify-content:center;"></div>
       </div>
@@ -102,58 +103,108 @@
         document.getElementById('content').style.display = 'block';
 
         if (data.success) {
-          const t = data.ticket;
-          document.getElementById('tName').textContent = t.name || t.buyerName || 'Attendee';
-          document.getElementById('tTier').textContent = t.tier;
-          document.getElementById('tPrice').textContent = `$${t.price}`;
-          document.getElementById('tId').textContent = t.ticketId;
-          document.getElementById('ticketInfo').style.display = 'block';
-          document.getElementById('qrBox').style.display = 'inline-block';
-          document.getElementById('saveBtn').style.display = 'inline-block';
+          const orderTickets = (Array.isArray(data.tickets) && data.tickets.length > 0) ? data.tickets : [data.ticket];
+          const primary = orderTickets[0];
 
-          const passBtn = document.getElementById('passLinkBtn');
-          passBtn.href = `/ticket.html?id=${encodeURIComponent(t.ticketId)}`;
-          passBtn.style.display = 'inline-block';
-
-          const qrData = JSON.stringify({
-            ticketId: t.ticketId,
-            event: 'Banda Night 2027 - Sigma Lambda Beta',
-            name: t.name || t.buyerName,
-            tier: t.tier,
-            price: t.price,
-            issued: t.purchasedAt,
-            token: t.securityToken,
-          });
-          lastQrFallbackUrl = `https://api.qrserver.com/v1/create-qr-code/?size=400x400&margin=8&data=${encodeURIComponent(qrData)}`;
-
-          const container = document.getElementById('ticketQRContainer');
-          container.innerHTML = '';
-
-          let rendered = false;
-          if (typeof QRCode === 'function') {
-            try {
-              new QRCode(container, {
-                text: qrData,
-                width: 220,
-                height: 220,
-                colorDark: '#0a0020',
-                colorLight: '#ffffff',
-                correctLevel: QRCode.CorrectLevel ? QRCode.CorrectLevel.M : 0,
-              });
-              container.removeAttribute('title');
-              rendered = true;
-            } catch (qrErr) {
-              console.warn('Local QRCode render error:', qrErr);
+          function renderQrInto(container, passObj) {
+            const qrData = JSON.stringify({
+              ticketId: passObj.ticketId,
+              event: 'Banda Night 2027 - Sigma Lambda Beta',
+              name: passObj.name || passObj.buyerName,
+              tier: passObj.tier,
+              price: passObj.price,
+              issued: passObj.purchasedAt,
+              token: passObj.securityToken,
+            });
+            const fallbackUrl = `https://api.qrserver.com/v1/create-qr-code/?size=400x400&margin=8&data=${encodeURIComponent(qrData)}`;
+            container.innerHTML = '';
+            let rendered = false;
+            if (typeof QRCode === 'function') {
+              try {
+                new QRCode(container, {
+                  text: qrData,
+                  width: 220,
+                  height: 220,
+                  colorDark: '#0a0020',
+                  colorLight: '#ffffff',
+                  correctLevel: QRCode.CorrectLevel ? QRCode.CorrectLevel.M : 0,
+                });
+                container.removeAttribute('title');
+                rendered = true;
+              } catch (qrErr) {}
             }
+            if (!rendered) {
+              const img = document.createElement('img');
+              img.src = fallbackUrl;
+              img.alt = `Ticket QR Code - ${passObj.ticketId}`;
+              img.style.width = '220px';
+              img.style.height = '220px';
+              container.appendChild(img);
+            }
+            return fallbackUrl;
           }
 
-          if (!rendered) {
-            const img = document.createElement('img');
-            img.src = lastQrFallbackUrl;
-            img.alt = `Ticket QR Code - ${t.ticketId}`;
-            img.style.width = '220px';
-            img.style.height = '220px';
-            container.appendChild(img);
+          if (orderTickets.length > 1) {
+            document.getElementById('statusMsg').textContent = `All ${orderTickets.length} tickets to Banda Night 2027 are confirmed.`;
+            const multiEl = document.getElementById('multiPassesContainer');
+            multiEl.innerHTML = '';
+            orderTickets.forEach((passObj, idx) => {
+              const wrap = document.createElement('div');
+              wrap.style.cssText = 'border:1px solid rgba(199,125,255,0.28); border-radius:12px; padding:1rem; margin:1rem 0; background:rgba(155,48,255,0.06);';
+              const header = document.createElement('div');
+              header.style.cssText = 'font-weight:700; color:#e9d5ff; font-size:0.9rem; margin-bottom:0.5rem;';
+              header.textContent = `Pass ${idx + 1} of ${orderTickets.length} · ${passObj.name || passObj.buyerName}`;
+              wrap.appendChild(header);
+
+              const qrCard = document.createElement('div');
+              qrCard.className = 'qr-box';
+              qrCard.style.margin = '0.5rem auto';
+              const qrInner = document.createElement('div');
+              qrInner.style.cssText = 'width:220px; height:220px; display:flex; align-items:center; justify-content:center;';
+              qrCard.appendChild(qrInner);
+              wrap.appendChild(qrCard);
+              const fbUrl = renderQrInto(qrInner, passObj);
+
+              const idRow = document.createElement('div');
+              idRow.style.cssText = 'font-size:0.78rem; color:#c77dff; font-family:monospace; margin-top:0.35rem;';
+              idRow.textContent = `${passObj.ticketId} · ${passObj.tier} ($${passObj.price})`;
+              wrap.appendChild(idRow);
+
+              const actions = document.createElement('div');
+              actions.style.cssText = 'display:flex; justify-content:center; gap:0.5rem; flex-wrap:wrap; margin-top:0.5rem;';
+              const passLink = document.createElement('a');
+              passLink.href = `/ticket.html?id=${encodeURIComponent(passObj.ticketId)}`;
+              passLink.className = 'btn btn-save';
+              passLink.style.padding = '0.55rem 1rem';
+              passLink.style.fontSize = '0.8rem';
+              passLink.textContent = `🎟 View Pass ${idx + 1}`;
+              actions.appendChild(passLink);
+
+              const saveOne = document.createElement('button');
+              saveOne.className = 'btn';
+              saveOne.style.padding = '0.55rem 1rem';
+              saveOne.style.fontSize = '0.8rem';
+              saveOne.textContent = `📥 Save QR ${idx + 1}`;
+              saveOne.onclick = () => downloadQrFromContainer(qrInner, passObj.ticketId, fbUrl);
+              actions.appendChild(saveOne);
+
+              wrap.appendChild(actions);
+              multiEl.appendChild(wrap);
+            });
+          } else {
+            document.getElementById('tName').textContent = primary.name || primary.buyerName || 'Attendee';
+            document.getElementById('tTier').textContent = primary.tier;
+            document.getElementById('tPrice').textContent = `$${primary.price}`;
+            document.getElementById('tId').textContent = primary.ticketId;
+            document.getElementById('ticketInfo').style.display = 'block';
+            document.getElementById('qrBox').style.display = 'inline-block';
+            document.getElementById('saveBtn').style.display = 'inline-block';
+
+            const passBtn = document.getElementById('passLinkBtn');
+            passBtn.href = `/ticket.html?id=${encodeURIComponent(primary.ticketId)}`;
+            passBtn.style.display = 'inline-block';
+
+            lastQrFallbackUrl = renderQrInto(document.getElementById('ticketQRContainer'), primary);
           }
         } else {
           showError(data.error || 'Payment was not completed.');
@@ -175,8 +226,7 @@
       document.getElementById('statusMsg').textContent = msg;
     }
 
-    function downloadQR() {
-      const container = document.getElementById('ticketQRContainer');
+    function downloadQrFromContainer(container, ticketId, fallbackUrl) {
       const canvas = container.querySelector('canvas');
       const img = container.querySelector('img');
       let href = '';
@@ -185,13 +235,21 @@
       } else if (img && img.src) {
         href = img.src;
       } else {
-        href = lastQrFallbackUrl;
+        href = fallbackUrl || lastQrFallbackUrl;
       }
       if (!href) return;
       const a = document.createElement('a');
       a.href = href;
-      a.download = `banda-ticket-${document.getElementById('tId').textContent.trim()}.png`;
+      a.download = `banda-ticket-${ticketId}.png`;
       a.click();
+    }
+
+    function downloadQR() {
+      downloadQrFromContainer(
+        document.getElementById('ticketQRContainer'),
+        document.getElementById('tId').textContent.trim(),
+        lastQrFallbackUrl
+      );
     }
 
     verifyPayment();

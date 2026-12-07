@@ -869,6 +869,58 @@
       color: white;
       box-shadow: 0 0 15px rgba(217, 70, 239, 0.3);
     }
+    .qty-selector-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      margin-bottom: 1.25rem;
+      padding: 0.75rem 1rem;
+      background: rgba(10, 3, 22, 0.7);
+      border: 1px solid rgba(168, 85, 247, 0.25);
+      border-radius: 14px;
+      flex-wrap: wrap;
+    }
+    .qty-label-wrap {
+      display: flex;
+      flex-direction: column;
+      text-align: left;
+    }
+    .qty-label-title {
+      font-size: 0.85rem;
+      font-weight: 700;
+      color: #ffffff;
+    }
+    .qty-label-sub {
+      font-size: 0.72rem;
+      color: var(--silver-400);
+    }
+    .qty-pills {
+      display: flex;
+      gap: 0.5rem;
+    }
+    .qty-pill-btn {
+      padding: 0.5rem 0.95rem;
+      border-radius: 10px;
+      border: 1px solid rgba(168, 85, 247, 0.35);
+      background: rgba(18, 7, 36, 0.8);
+      color: var(--silver-400);
+      font-weight: 700;
+      font-size: 0.85rem;
+      cursor: pointer;
+      font-family: inherit;
+      transition: all 0.2s ease;
+    }
+    .qty-pill-btn:hover {
+      color: #ffffff;
+      border-color: var(--purple-glow);
+    }
+    .qty-pill-btn.active {
+      background: linear-gradient(135deg, rgba(147, 51, 234, 0.45), rgba(217, 70, 239, 0.35));
+      border-color: #e879f9;
+      color: #ffffff;
+      box-shadow: 0 0 14px rgba(217, 70, 239, 0.35);
+    }
     .tab-panel {
       display: none;
     }
@@ -1678,11 +1730,30 @@
         </button>
       </div>
 
+      <!-- Quantity Selector (Max 2 per order) -->
+      <div class="qty-selector-row">
+        <div class="qty-label-wrap">
+          <span class="qty-label-title">Ticket Quantity</span>
+          <span class="qty-label-sub">Limit 2 tickets per order</span>
+        </div>
+        <div class="qty-pills">
+          <button type="button" class="qty-pill-btn active" id="qtyBtn1" onclick="selectQuantity(1)">1 Ticket</button>
+          <button type="button" class="qty-pill-btn" id="qtyBtn2" onclick="selectQuantity(2)">2 Tickets</button>
+        </div>
+      </div>
+
       <!-- Attendee Information -->
       <div class="form-full">
-        <label class="form-label" for="attendeeName">Full Name (Attendee) *</label>
+        <label class="form-label" for="attendeeName">Full Name (Attendee 1) *</label>
         <div class="input-wrapper">
           <input type="text" id="attendeeName" class="form-input" placeholder="e.g. Juan Serrano" required>
+        </div>
+      </div>
+
+      <div class="form-full" id="guestNameRow" style="display:none;">
+        <label class="form-label" for="guestNameInput">Guest #2 Full Name (Optional)</label>
+        <div class="input-wrapper">
+          <input type="text" id="guestNameInput" class="form-input" placeholder="Leave blank or enter friend's name">
         </div>
       </div>
 
@@ -2070,6 +2141,60 @@
     // TIER STATE & LIVE REFRESH
     // ════════════════════════════════════════════════════════════════
     let currentTierData = null;
+    let selectedQuantity = 1;
+
+    function selectQuantity(qty) {
+      selectedQuantity = qty === 2 ? 2 : 1;
+      const b1 = document.getElementById('qtyBtn1');
+      const b2 = document.getElementById('qtyBtn2');
+      const guestRow = document.getElementById('guestNameRow');
+      if (b1) b1.classList.toggle('active', selectedQuantity === 1);
+      if (b2) b2.classList.toggle('active', selectedQuantity === 2);
+      if (guestRow) guestRow.style.display = selectedQuantity === 2 ? 'block' : 'none';
+      refreshCheckoutPricing();
+    }
+
+    function refreshCheckoutPricing() {
+      if (!currentTierData) return;
+      const currentTier = currentTierData.currentTier;
+      const isPaused = Boolean(currentTierData.tierPaused);
+
+      const venmoBtn = document.getElementById('btnVenmoSubmit');
+      const stripeBtn = document.getElementById('btnInitStripe');
+      const cardBtn = document.getElementById('btnPaySubmit');
+      const tierTag = document.getElementById('checkoutTierTag');
+      const payTextEl = document.getElementById('btnPayText');
+      const initTextEl = document.getElementById('btnInitText');
+      const venmoTextEl = document.getElementById('btnVenmoText');
+
+      if (isPaused) {
+        if (tierTag) {
+          tierTag.textContent = `⏳ ${currentTier.name} ($${currentTier.price}.00) — Coming Soon!`;
+          tierTag.style.color = '#fbbf24';
+        }
+        if (payTextEl) payTextEl.textContent = `${currentTier.name} · Coming Soon`;
+        if (initTextEl) initTextEl.textContent = `${currentTier.name} · Coming Soon`;
+        if (venmoTextEl) venmoTextEl.textContent = `${currentTier.name} · Coming Soon`;
+        [venmoBtn, stripeBtn, cardBtn].forEach(b => {
+          if (b) { b.disabled = true; b.style.opacity = '0.5'; b.style.cursor = 'not-allowed'; }
+        });
+      } else {
+        const total = currentTier.price * selectedQuantity;
+        const qtySuffix = selectedQuantity > 1 ? ` · ${selectedQuantity} Tickets` : '';
+        const passLabel = selectedQuantity > 1 ? `${selectedQuantity} QR Passes` : 'QR Ticket';
+        const venmoPassLabel = selectedQuantity > 1 ? `${selectedQuantity} QR Passes` : 'QR Pass';
+        if (tierTag) {
+          tierTag.textContent = `Purchasing: ${selectedQuantity > 1 ? `${selectedQuantity} × ` : ''}${currentTier.name} ($${total}.00${qtySuffix})`;
+          tierTag.style.color = '';
+        }
+        if (payTextEl) payTextEl.textContent = `Pay $${total}.00 with Card · Get ${passLabel}`;
+        if (initTextEl) initTextEl.textContent = `Pay $${total}.00 with Card · Get ${passLabel}`;
+        if (venmoTextEl) venmoTextEl.textContent = `Pay $${total}.00 via Venmo & Get ${venmoPassLabel}`;
+        [venmoBtn, stripeBtn, cardBtn].forEach(b => {
+          if (b) { b.disabled = false; b.style.opacity = '1'; b.style.cursor = 'pointer'; }
+        });
+      }
+    }
 
     async function fetchTierStatus() {
       try {
@@ -2128,37 +2253,7 @@
         }
 
         // Update checkout form tags & purchase button states
-        const venmoBtn = document.getElementById('btnVenmoSubmit');
-        const stripeBtn = document.getElementById('btnInitStripe');
-        const cardBtn = document.getElementById('btnPaySubmit');
-        const tierTag = document.getElementById('checkoutTierTag');
-        const payTextEl = document.getElementById('btnPayText');
-        const initTextEl = document.getElementById('btnInitText');
-        const venmoTextEl = document.getElementById('btnVenmoText');
-
-        if (isPaused) {
-          if (tierTag) {
-            tierTag.textContent = `⏳ ${currentTier.name} ($${currentTier.price}.00) — Coming Soon!`;
-            tierTag.style.color = '#fbbf24';
-          }
-          if (payTextEl) payTextEl.textContent = `${currentTier.name} · Coming Soon`;
-          if (initTextEl) initTextEl.textContent = `${currentTier.name} · Coming Soon`;
-          if (venmoTextEl) venmoTextEl.textContent = `${currentTier.name} · Coming Soon`;
-          [venmoBtn, stripeBtn, cardBtn].forEach(b => {
-            if (b) { b.disabled = true; b.style.opacity = '0.5'; b.style.cursor = 'not-allowed'; }
-          });
-        } else {
-          if (tierTag) {
-            tierTag.textContent = `Purchasing: ${currentTier.name} ($${currentTier.price}.00)`;
-            tierTag.style.color = '';
-          }
-          if (payTextEl) payTextEl.textContent = `Pay $${currentTier.price}.00 with Card · Get QR Ticket`;
-          if (initTextEl) initTextEl.textContent = `Pay $${currentTier.price}.00 with Card · Get QR Ticket`;
-          if (venmoTextEl) venmoTextEl.textContent = `Pay $${currentTier.price}.00 via Venmo & Get QR Pass`;
-          [venmoBtn, stripeBtn, cardBtn].forEach(b => {
-            if (b) { b.disabled = false; b.style.opacity = '1'; b.style.cursor = 'pointer'; }
-          });
-        }
+        refreshCheckoutPricing();
 
         const venmoHandle = data.venmoUsername || 'Betas_UCSB';
         const venmoHandleEl = document.getElementById('displayVenmoHandle');
@@ -2360,25 +2455,29 @@
     let lastRenderedTicket = null;
     let passPollingInterval = null;
 
-    async function showDigitalPass(t, isVenmo, venmoHandle, deepLink) {
+    async function showDigitalPass(ticketOrList, isVenmo, venmoHandle, deepLink) {
       try {
+        const tickets = Array.isArray(ticketOrList) ? ticketOrList : [ticketOrList];
+        const t = tickets[0];
+        const isMulti = tickets.length > 1;
+        const totalPaid = tickets.reduce((s, x) => s + (x.price || 0), 0);
         lastRenderedTicket = t;
-        const isPaid = (t.paymentStatus === 'PAID') || (!isVenmo && Boolean(t.cardBrand || t.cardLast4));
+        const isPaid = tickets.every(x => (x.paymentStatus === 'PAID') || (!isVenmo && Boolean(x.cardBrand || x.cardLast4)));
 
         const passTagTier = document.getElementById('passTagTier');
-        if (passTagTier) passTagTier.textContent = (t.tier || 'ADMISSION').toUpperCase();
+        if (passTagTier) passTagTier.textContent = `${isMulti ? `${tickets.length}× ` : ''}${(t.tier || 'ADMISSION').toUpperCase()}`;
         
         const attendeeName = document.getElementById('passAttendeeName');
-        if (attendeeName) attendeeName.textContent = t.buyerName || 'Attendee';
+        if (attendeeName) attendeeName.textContent = tickets.map(x => x.buyerName).join(' & ') || 'Attendee';
         
         const tierName = document.getElementById('passTierName');
-        if (tierName) tierName.textContent = t.tier || 'Admission';
+        if (tierName) tierName.textContent = `${isMulti ? `${tickets.length} × ` : ''}${t.tier || 'Admission'}`;
         
         const pricePaid = document.getElementById('passPricePaid');
-        if (pricePaid) pricePaid.textContent = `$${t.price || 15}.00`;
+        if (pricePaid) pricePaid.textContent = `$${totalPaid || 20}.00`;
         
         const ticketIdEl = document.getElementById('passTicketId');
-        if (ticketIdEl) ticketIdEl.textContent = t.ticketId || 'SLB-TICKET';
+        if (ticketIdEl) ticketIdEl.textContent = tickets.map(x => x.ticketId).join(' · ') || 'SLB-TICKET';
 
         const passBuyerEmail = document.getElementById('passBuyerEmail');
         if (passBuyerEmail) passBuyerEmail.textContent = t.buyerEmail || 'your email';
@@ -2397,7 +2496,7 @@
           const venmoTarget = document.getElementById('passVenmoTarget');
           if (venmoTarget) venmoTarget.textContent = `@${venmoHandle || 'Betas_UCSB'}`;
           const venmoRef = document.getElementById('passVenmoRef');
-          if (venmoRef) venmoRef.textContent = `Banda Night - ${t.ticketId}`;
+          if (venmoRef) venmoRef.textContent = isMulti ? `Banda Night - ${tickets.length}x - ${t.ticketId}` : `Banda Night - ${t.ticketId}`;
           if (passPaymentStatus) {
             passPaymentStatus.textContent = 'VENMO PENDING ⏳';
             passPaymentStatus.style.color = '#facc15';
@@ -2412,10 +2511,10 @@
               <div style="display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:1.25rem 0.75rem; width:100%; height:100%; box-sizing:border-box;">
                 <div style="font-size:2.8rem; margin-bottom:0.4rem; filter:drop-shadow(0 0 10px rgba(250,204,21,0.5));">🔒</div>
                 <div style="font-weight:800; font-size:0.95rem; color:#b45309; text-transform:uppercase; letter-spacing:0.5px; margin-bottom:0.35rem;">
-                  QR Code Locked
+                  ${isMulti ? `${tickets.length} QR Codes Locked` : 'QR Code Locked'}
                 </div>
                 <div style="font-size:0.75rem; color:#475569; font-weight:600; line-height:1.35; max-width:210px;">
-                  Payment Required · Complete your Venmo transfer of <strong>$${t.price || 15}.00</strong> to unlock your admission QR pass.
+                  Payment Required · Complete your Venmo transfer of <strong>$${totalPaid}.00</strong> to unlock ${isMulti ? `all ${tickets.length} QR passes` : 'your admission QR pass'}.
                 </div>
               </div>
             `;
@@ -2432,7 +2531,7 @@
             if (emailSpan) emailSpan.textContent = t.buyerEmail || 'your email';
           }
 
-          // Background poll every 4 seconds: if organizer confirms payment, instantly reveal QR code
+          // Background poll every 4 seconds: if organizer confirms payment, instantly reveal QR code(s)
           if (passPollingInterval) clearInterval(passPollingInterval);
           passPollingInterval = setInterval(async () => {
             try {
@@ -2441,7 +2540,8 @@
               if (checkData.success && checkData.ticket && checkData.ticket.paymentStatus === 'PAID') {
                 clearInterval(passPollingInterval);
                 passPollingInterval = null;
-                showDigitalPass(checkData.ticket, false, '', null);
+                const fullList = [checkData.ticket, ...(checkData.siblingTickets || []).map(s => ({ ...checkData.ticket, ...s }))];
+                showDigitalPass(fullList, false, '', null);
               }
             } catch (pollErr) {}
           }, 4000);
@@ -2463,7 +2563,11 @@
           }
 
           if (passInstructionText) {
-            passInstructionText.innerHTML = 'Show this QR code at the entrance. Each QR code is uniquely encrypted and valid for single entry.';
+            if (isMulti && tickets[1]) {
+              passInstructionText.innerHTML = `Showing QR Pass 1 (${t.ticketId}). <a href="/ticket.html?id=${encodeURIComponent(tickets[1].ticketId)}" target="_blank" style="color:#c084fc; font-weight:700; text-decoration:underline;">Open Pass 2 (${tickets[1].ticketId}) →</a>`;
+            } else {
+              passInstructionText.innerHTML = 'Show this QR code at the entrance. Each QR code is uniquely encrypted and valid for single entry.';
+            }
             passInstructionText.style.color = 'var(--silver-500)';
           }
           const passEmailNotice = document.getElementById('passEmailNotice');
@@ -2552,6 +2656,7 @@
     // ════════════════════════════════════════════════════════════════
     async function handleVenmoCheckout() {
       const name = document.getElementById('attendeeName').value.trim();
+      const guestName = (document.getElementById('guestNameInput')?.value || '').trim();
       const email = document.getElementById('attendeeEmail').value.trim();
       const phone = document.getElementById('attendeePhone').value.trim();
 
@@ -2581,6 +2686,8 @@
           headers,
           body: JSON.stringify({
             name,
+            guestName,
+            quantity: selectedQuantity,
             email,
             phone,
             paymentMethod: 'venmo',
@@ -2589,14 +2696,15 @@
 
         const data = await res.json();
 
-        if (data.success && data.ticket) {
+        if (data.success && (data.tickets || data.ticket)) {
           // Clear inputs first
           document.getElementById('attendeeName').value = '';
+          if (document.getElementById('guestNameInput')) document.getElementById('guestNameInput').value = '';
           document.getElementById('attendeeEmail').value = '';
           document.getElementById('attendeePhone').value = '';
 
           // Show QR Ticket modal immediately
-          await showDigitalPass(data.ticket, true, data.venmoUsername || currentTierData?.venmoUsername || 'Betas_UCSB', data.venmoDeepLink);
+          await showDigitalPass(data.tickets || data.ticket, true, data.venmoUsername || currentTierData?.venmoUsername || 'Betas_UCSB', data.venmoDeepLink);
 
           // Open Venmo app or web payment link in new window if possible
           if (data.venmoDeepLink) {
@@ -2644,6 +2752,7 @@
 
     async function initStripeCheckout() {
       const name = document.getElementById('attendeeName').value.trim();
+      const guestName = (document.getElementById('guestNameInput')?.value || '').trim();
       const email = document.getElementById('attendeeEmail').value.trim();
       const phone = document.getElementById('attendeePhone').value.trim();
 
@@ -2673,7 +2782,7 @@
         const res = await fetch('/api/create-checkout-session', {
           method: 'POST',
           headers,
-          body: JSON.stringify({ name, email, phone }),
+          body: JSON.stringify({ name, guestName, quantity: selectedQuantity, email, phone }),
         });
         const data = await res.json();
 

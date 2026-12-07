@@ -470,27 +470,20 @@ async function sendEmail({ to, subject, html, text, config = {} }) {
 }
 
 /**
- * Build rich HTML email template matching the Ultraviolet Nocturne event branding
+ * Build rich HTML email template matching the Ultraviolet Nocturne event branding.
+ * Supports either a single ticket object or an array of tickets in the same order.
  */
-function buildReceiptHtml(ticket, config = {}, baseUrl = 'https://banda-night-2026-1.onrender.com') {
-  const isPaid = ticket.paymentStatus === 'PAID';
+function buildReceiptHtml(ticketOrList, config = {}, baseUrl = 'https://banda-night-2026-1.onrender.com') {
+  const tickets = Array.isArray(ticketOrList) ? ticketOrList : [ticketOrList];
+  const ticket = tickets[0];
+  const isMulti = tickets.length > 1;
+  const totalAmount = tickets.reduce((sum, t) => sum + (t.price || 0), 0);
+  const isPaid = tickets.every(t => t.paymentStatus === 'PAID');
   const isVenmo = ticket.method === 'VENMO' || ticket.paymentMethod === 'venmo';
   const venmoHandle = config.venmoUsername || 'Betas_UCSB';
   const ticketPassUrl = `${baseUrl}/ticket.html?id=${ticket.ticketId}`;
-  
-  const qrPayload = JSON.stringify({
-    ticketId: ticket.ticketId,
-    event: 'Banda Night 2027 - Sigma Lambda Beta',
-    name: ticket.buyerName,
-    tier: ticket.tier,
-    price: ticket.price,
-    issued: ticket.purchasedAt,
-    token: ticket.securityToken,
-  });
 
-  const qrImgUrl = `https://api.qrserver.com/v1/create-qr-code/?size=350x350&margin=8&data=${encodeURIComponent(qrPayload)}`;
-
-  const paymentStatusHtml = isVenmo
+  const paymentStatusHtml = !isPaid
     ? `<span style="display:inline-block; padding:4px 12px; border-radius:999px; background:rgba(250, 204, 21, 0.15); border:1px solid #facc15; color:#facc15; font-size:12px; font-weight:700;">VENMO PENDING ⏳</span>`
     : `<span style="display:inline-block; padding:4px 12px; border-radius:999px; background:rgba(74, 222, 128, 0.15); border:1px solid #4ade80; color:#4ade80; font-size:12px; font-weight:700;">PAID IN FULL ✅</span>`;
 
@@ -500,43 +493,62 @@ function buildReceiptHtml(ticket, config = {}, baseUrl = 'https://banda-night-20
         📱 Venmo Payment Confirmation Required:
       </div>
       <div style="color:#bae6fd; font-size:13px; line-height:1.5;">
-        Send <strong>$${ticket.price}.00</strong> on Venmo to <strong style="color:#ffffff;">@${venmoHandle}</strong><br>
-        Payment Note: <strong style="color:#ffffff; font-family:monospace; background:rgba(0,0,0,0.4); padding:2px 6px; border-radius:4px;">Banda Night - ${ticket.ticketId}</strong>
+        Send <strong>$${totalAmount}.00</strong> on Venmo to <strong style="color:#ffffff;">@${venmoHandle}</strong><br>
+        Payment Note: <strong style="color:#ffffff; font-family:monospace; background:rgba(0,0,0,0.4); padding:2px 6px; border-radius:4px;">Banda Night - ${isMulti ? `${tickets.length}x - ` : ''}${ticket.ticketId}</strong>
       </div>
       <div style="margin-top:14px;">
-        <a href="https://venmo.com/${venmoHandle}?txn=pay&amount=${ticket.price}&note=Banda%20Night%20-%20${ticket.ticketId}" target="_blank" style="display:inline-block; background:#008cff; color:#ffffff; font-weight:700; font-size:13px; padding:10px 20px; border-radius:8px; text-decoration:none;">
-          Open Venmo to Pay ($${ticket.price}.00)
+        <a href="https://venmo.com/${venmoHandle}?txn=pay&amount=${totalAmount}&note=${encodeURIComponent(`Banda Night - ${isMulti ? `${tickets.length}x - ` : ''}${ticket.ticketId}`)}" target="_blank" style="display:inline-block; background:#008cff; color:#ffffff; font-weight:700; font-size:13px; padding:10px 20px; border-radius:8px; text-decoration:none;">
+          Open Venmo to Pay ($${totalAmount}.00)
         </a>
       </div>
     </div>
   ` : '';
 
-  const qrSectionHtml = isPaid ? `
-    <!-- QR Code Card (Rendered Only Post-Payment) -->
-    <div style="background:#ffffff; border-radius:18px; padding:16px; display:inline-block; margin:10px auto 20px; box-shadow:0 10px 30px rgba(0,0,0,0.6);">
-      <img src="${qrImgUrl}" width="220" height="220" alt="Ticket QR Code" style="display:block; margin:0 auto; width:220px; height:220px;" />
-      <div style="color:#0f051d; font-family:monospace; font-weight:800; font-size:12px; margin-top:8px; letter-spacing:1px;">
-        ${ticket.ticketId}
+  const qrSectionHtml = isPaid ? tickets.map((t, idx) => {
+    const payload = JSON.stringify({
+      ticketId: t.ticketId,
+      event: 'Banda Night 2027 - Sigma Lambda Beta',
+      name: t.buyerName,
+      tier: t.tier,
+      price: t.price,
+      issued: t.purchasedAt,
+      token: t.securityToken,
+    });
+    const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=350x350&margin=8&data=${encodeURIComponent(payload)}`;
+    const passUrl = `${baseUrl}/ticket.html?id=${t.ticketId}`;
+    return `
+      <!-- QR Code Card ${idx + 1} -->
+      <div style="background:#ffffff; border-radius:18px; padding:16px; display:inline-block; margin:10px 6px 16px; box-shadow:0 10px 30px rgba(0,0,0,0.6);">
+        ${isMulti ? `<div style="color:#6b21a8; font-weight:800; font-size:12px; margin-bottom:6px; text-transform:uppercase;">Pass ${idx + 1} of ${tickets.length} · ${t.buyerName}</div>` : ''}
+        <img src="${qrUrl}" width="220" height="220" alt="Ticket QR Code" style="display:block; margin:0 auto; width:220px; height:220px;" />
+        <div style="color:#0f051d; font-family:monospace; font-weight:800; font-size:12px; margin-top:8px; letter-spacing:1px;">
+          ${t.ticketId}
+        </div>
+        ${isMulti ? `<div style="margin-top:8px;"><a href="${passUrl}" target="_blank" style="color:#7e22ce; font-size:12px; font-weight:700; text-decoration:underline;">Open Pass ${idx + 1}</a></div>` : ''}
       </div>
-    </div>
+    `;
+  }).join('') + `
     <div style="font-size:13px; color:#c084fc; margin-bottom:20px;">
-      📱 Show this QR code at the entrance for fast door check-in.
+      📱 Show ${isMulti ? 'these QR codes' : 'this QR code'} at the entrance for fast door check-in (${isMulti ? 'one scan per guest' : 'single entry'}).
     </div>
   ` : `
     <!-- QR Code Locked Notice (Venmo Pending) -->
     <div style="background:rgba(250, 204, 21, 0.08); border:2px dashed rgba(250, 204, 21, 0.45); border-radius:18px; padding:24px 20px; margin:10px auto 20px; max-width:320px;">
       <div style="font-size:36px; margin-bottom:8px;">🔒</div>
       <div style="color:#facc15; font-weight:800; font-size:15px; margin-bottom:6px; text-transform:uppercase; letter-spacing:1px;">
-        Admission QR Code Locked
+        Admission QR ${isMulti ? 'Codes' : 'Code'} Locked
       </div>
       <div style="font-size:13px; color:#cbd5e1; line-height:1.45;">
-        Complete your Venmo payment of <strong>$${ticket.price}.00</strong> below to unlock your admission pass. Once verified by organizers, your active QR code will unlock and a confirmation will be emailed.
+        Complete your Venmo payment of <strong>$${totalAmount}.00</strong> below to unlock your ${isMulti ? `${tickets.length} admission passes` : 'admission pass'}. Once verified by organizers, your active QR ${isMulti ? 'codes' : 'code'} will unlock and a confirmation will be emailed.
       </div>
     </div>
     <div style="font-size:13px; color:#facc15; margin-bottom:20px;">
-      ⏳ Payment pending confirmation. Complete Venmo transfer to activate pass.
+      ⏳ Payment pending confirmation. Complete Venmo transfer to activate ${isMulti ? 'passes' : 'pass'}.
     </div>
   `;
+
+  const attendeeListHtml = tickets.map(t => t.buyerName).join(', ');
+  const ticketIdListHtml = tickets.map(t => t.ticketId).join(' · ');
 
   return `
 <!DOCTYPE html>
@@ -566,7 +578,7 @@ function buildReceiptHtml(ticket, config = {}, baseUrl = 'https://banda-night-20
                 🎺 Banda Night 2027
               </h1>
               <div style="font-size:12px; font-weight:700; color:#f5d0fe; margin-top:4px;">
-                Sigma Gamma Chapter · Official Ticket Receipt
+                Sigma Gamma Chapter · ${isMulti ? `${tickets.length} Official Tickets` : 'Official Ticket Receipt'}
               </div>
             </td>
           </tr>
@@ -576,7 +588,7 @@ function buildReceiptHtml(ticket, config = {}, baseUrl = 'https://banda-night-20
             <td style="padding:28px 24px; text-align:center;">
               
               <div style="font-size:15px; color:#e9d5ff; margin-bottom:18px;">
-                Hi <strong>${ticket.buyerName || 'Attendee'}</strong>, thank you for your support! Here is your official admission pass and receipt.
+                Hi <strong>${ticket.buyerName || 'Attendee'}</strong>, thank you for your support! Here ${isMulti ? `are your ${tickets.length} official admission passes and receipt` : 'is your official admission pass and receipt'}.
               </div>
 
               ${qrSectionHtml}
@@ -584,7 +596,7 @@ function buildReceiptHtml(ticket, config = {}, baseUrl = 'https://banda-night-20
               <!-- Button: View Pass Online -->
               <div style="margin:20px 0 25px;">
                 <a href="${ticketPassUrl}" target="_blank" style="display:inline-block; background:linear-gradient(135deg, #a855f7 0%, #ec4899 100%); color:#ffffff; font-size:15px; font-weight:800; text-decoration:none; padding:14px 28px; border-radius:12px; box-shadow:0 6px 20px rgba(168, 85, 247, 0.4);">
-                  🎟️ Open My Digital Ticket Pass
+                  🎟️ Open My Digital Ticket ${isMulti ? 'Passes' : 'Pass'}
                 </a>
               </div>
 
@@ -594,16 +606,16 @@ function buildReceiptHtml(ticket, config = {}, baseUrl = 'https://banda-night-20
               <!-- Details Table -->
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:rgba(88, 28, 135, 0.18); border:1px solid rgba(192, 132, 252, 0.25); border-radius:14px; margin:18px 0; text-align:left;">
                 <tr>
-                  <td style="padding:10px 16px; border-bottom:1px solid rgba(168, 85, 247, 0.15); color:#a855f7; font-size:13px;">Attendee</td>
-                  <td align="right" style="padding:10px 16px; border-bottom:1px solid rgba(168, 85, 247, 0.15); color:#ffffff; font-weight:700; font-size:13px;">${ticket.buyerName}</td>
+                  <td style="padding:10px 16px; border-bottom:1px solid rgba(168, 85, 247, 0.15); color:#a855f7; font-size:13px;">${isMulti ? 'Attendees' : 'Attendee'}</td>
+                  <td align="right" style="padding:10px 16px; border-bottom:1px solid rgba(168, 85, 247, 0.15); color:#ffffff; font-weight:700; font-size:13px;">${attendeeListHtml}</td>
                 </tr>
                 <tr>
                   <td style="padding:10px 16px; border-bottom:1px solid rgba(168, 85, 247, 0.15); color:#a855f7; font-size:13px;">Ticket Tier</td>
-                  <td align="right" style="padding:10px 16px; border-bottom:1px solid rgba(168, 85, 247, 0.15); color:#ffffff; font-weight:700; font-size:13px;">${ticket.tier}</td>
+                  <td align="right" style="padding:10px 16px; border-bottom:1px solid rgba(168, 85, 247, 0.15); color:#ffffff; font-weight:700; font-size:13px;">${isMulti ? `${tickets.length} × ` : ''}${ticket.tier}</td>
                 </tr>
                 <tr>
-                  <td style="padding:10px 16px; border-bottom:1px solid rgba(168, 85, 247, 0.15); color:#a855f7; font-size:13px;">Amount</td>
-                  <td align="right" style="padding:10px 16px; border-bottom:1px solid rgba(168, 85, 247, 0.15); color:#ffffff; font-weight:700; font-size:13px;">$${ticket.price}.00</td>
+                  <td style="padding:10px 16px; border-bottom:1px solid rgba(168, 85, 247, 0.15); color:#a855f7; font-size:13px;">Total Amount</td>
+                  <td align="right" style="padding:10px 16px; border-bottom:1px solid rgba(168, 85, 247, 0.15); color:#ffffff; font-weight:700; font-size:13px;">$${totalAmount}.00</td>
                 </tr>
                 <tr>
                   <td style="padding:10px 16px; border-bottom:1px solid rgba(168, 85, 247, 0.15); color:#a855f7; font-size:13px;">Payment Status</td>
@@ -614,8 +626,8 @@ function buildReceiptHtml(ticket, config = {}, baseUrl = 'https://banda-night-20
                   <td align="right" style="padding:10px 16px; border-bottom:1px solid rgba(168, 85, 247, 0.15); color:#ffffff; font-size:13px;">${ticket.method === 'VENMO' ? 'Venmo' : `${ticket.cardBrand || 'Card'} (•••• ${ticket.cardLast4 || 'Card'})`}</td>
                 </tr>
                 <tr>
-                  <td style="padding:10px 16px; color:#a855f7; font-size:13px;">Ticket ID</td>
-                  <td align="right" style="padding:10px 16px; color:#f0abfc; font-family:monospace; font-weight:700; font-size:12px;">${ticket.ticketId}</td>
+                  <td style="padding:10px 16px; color:#a855f7; font-size:13px;">${isMulti ? 'Ticket IDs' : 'Ticket ID'}</td>
+                  <td align="right" style="padding:10px 16px; color:#f0abfc; font-family:monospace; font-weight:700; font-size:12px;">${ticketIdListHtml}</td>
                 </tr>
               </table>
 
@@ -663,44 +675,43 @@ function buildReceiptHtml(ticket, config = {}, baseUrl = 'https://banda-night-20
 /**
  * Plain-text fallback for email clients that do not render HTML
  */
-function buildReceiptText(ticket, config = {}, baseUrl = 'https://banda-night-2026-1.onrender.com') {
-  const isPaid = ticket.paymentStatus === 'PAID';
+function buildReceiptText(ticketOrList, config = {}, baseUrl = 'https://banda-night-2026-1.onrender.com') {
+  const tickets = Array.isArray(ticketOrList) ? ticketOrList : [ticketOrList];
+  const ticket = tickets[0];
+  const isMulti = tickets.length > 1;
+  const totalAmount = tickets.reduce((sum, t) => sum + (t.price || 0), 0);
+  const isPaid = tickets.every(t => t.paymentStatus === 'PAID');
   const isVenmo = ticket.method === 'VENMO' || ticket.paymentMethod === 'venmo';
   const venmoHandle = config.venmoUsername || 'Betas_UCSB';
-  const ticketPassUrl = `${baseUrl}/ticket.html?id=${ticket.ticketId}`;
 
   return `
 SIGMA LAMBDA BETA - BANDA NIGHT 2027
-Official Admission Ticket & Receipt
+Official Admission Ticket${isMulti ? 's' : ''} & Receipt
 ======================================================
 
 Hi ${ticket.buyerName || 'Attendee'},
 
-Thank you for your purchase! Here is your official ticket receipt for Banda Night 2027.
+Thank you for your purchase! Here ${isMulti ? `are your ${tickets.length} official ticket passes` : 'is your official ticket receipt'} for Banda Night 2027.
 
 TICKET DETAILS:
-- Attendee: ${ticket.buyerName}
-- Ticket ID: ${ticket.ticketId}
-- Tier: ${ticket.tier}
-- Price: $${ticket.price}.00
+${tickets.map((t, i) => `- Pass ${i + 1}: ${t.buyerName} · ${t.ticketId} (${baseUrl}/ticket.html?id=${t.ticketId})`).join('\n')}
+- Tier: ${isMulti ? `${tickets.length} × ` : ''}${ticket.tier}
+- Total Price: $${totalAmount}.00
 - Payment Status: ${ticket.paymentStatus || 'PAID'}
 - Payment Method: ${ticket.method}
 
 ${(isVenmo && !isPaid) ? `
 ⚠️ ACTION REQUIRED — VENMO PAYMENT INSTRUCTIONS:
-Please send $${ticket.price}.00 to @${venmoHandle} on Venmo with note: Banda Night - ${ticket.ticketId}
-Your QR code admission pass will unlock automatically once verified by chapter organizers.
+Please send $${totalAmount}.00 to @${venmoHandle} on Venmo with note: Banda Night - ${isMulti ? `${tickets.length}x - ` : ''}${ticket.ticketId}
+Your QR code admission pass${isMulti ? 'es' : ''} will unlock automatically once verified by chapter organizers.
 ` : ''}
-
-VIEW YOUR DIGITAL PASS ONLINE:
-${ticketPassUrl}
 
 EVENT LOGISTICS:
 - Date: Saturday, January 9th, 2027
 - Doors Open: 9:00 PM PST
 - Featuring: Live Banda "La Tormentosa"
 - Requirements: Physical Gov/Student ID required for entry (18+ to enter, 21+ to drink).
-- ${isPaid ? 'Show your unique QR code at the door for entry.' : 'NOTE: Your entry QR code is currently locked pending Venmo payment verification.'}
+- ${isPaid ? 'Show your unique QR code(s) at the door for entry (one scan per guest).' : 'NOTE: Your entry QR code is currently locked pending Venmo payment verification.'}
 
 Proceeds honor Brother Hector "Hermes" Serrano through the Vamos a Volar Scholarship Fund.
 
@@ -711,26 +722,29 @@ Sigma Gamma Chapter
 }
 
 /**
- * High-level function to send the ticket receipt
+ * High-level function to send the ticket receipt (supports single ticket or array of tickets)
  */
-async function sendTicketReceipt(ticket, config = {}, baseUrl = 'https://banda-night-2026-1.onrender.com') {
-  if (!ticket || !ticket.buyerEmail) {
+async function sendTicketReceipt(ticketOrList, config = {}, baseUrl = 'https://banda-night-2026-1.onrender.com') {
+  const tickets = Array.isArray(ticketOrList) ? ticketOrList : [ticketOrList];
+  const primary = tickets[0];
+  if (!primary || !primary.buyerEmail) {
     throw new Error('Buyer email is missing; cannot send receipt.');
   }
 
   // Use different subject lines depending on payment state:
   // - Venmo pending: prompt to pay (not a confirmed ticket)
   // - Paid / Stripe confirmed: official pass delivery
-  const isPending = ticket.paymentStatus === 'VENMO_PENDING' || config.isPendingEmail;
+  const isPending = tickets.some(t => t.paymentStatus === 'VENMO_PENDING') || config.isPendingEmail;
+  const countLabel = tickets.length > 1 ? ` (${tickets.length} Tickets)` : '';
   const subject = isPending
-    ? `⏳ Action Required — Complete Your Venmo Payment · Banda Night 2027 (${ticket.ticketId})`
-    : `🎟 Your Ticket is Activated — Banda Night 2027 (${ticket.ticketId})`;
+    ? `⏳ Action Required — Complete Your Venmo Payment · Banda Night 2027 (${primary.ticketId})`
+    : `🎟 Your Ticket${tickets.length > 1 ? 's Are' : ' is'} Activated${countLabel} — Banda Night 2027 (${primary.ticketId})`;
 
-  const html = buildReceiptHtml(ticket, config, baseUrl);
-  const text = buildReceiptText(ticket, config, baseUrl);
+  const html = buildReceiptHtml(tickets, config, baseUrl);
+  const text = buildReceiptText(tickets, config, baseUrl);
 
   return await sendEmail({
-    to: ticket.buyerEmail,
+    to: primary.buyerEmail,
     subject,
     html,
     text,
