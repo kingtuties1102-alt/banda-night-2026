@@ -714,7 +714,11 @@
   <!-- Table Controls -->
   <div class="controls-bar">
     <input type="text" class="search-input" id="searchInput" placeholder="Search by name, email, or ticket ID..." oninput="filterTickets()">
-    <div>
+    <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+      <select id="sortModeSelect" onchange="filterTickets()" style="padding:0.65rem 0.9rem; background:rgba(15,5,30,0.9); border:1px solid rgba(168,85,247,0.4); border-radius:10px; color:#e9d5ff; font-weight:700; font-size:0.85rem; cursor:pointer; outline:none;">
+        <option value="count">👥 Sort: Most Tickets (Grouped)</option>
+        <option value="newest">🕒 Sort: Newest First</option>
+      </select>
       <button class="btn-action" onclick="fetchDashboardData()">↻ Refresh</button>
       <button class="btn-action" onclick="exportCSV()">📥 Export CSV</button>
     </div>
@@ -985,7 +989,7 @@
           console.error('Error fetching config:', cfgErr);
         }
 
-        renderTable(allTickets);
+        filterTickets();
       } catch (err) {
         console.error('Error fetching admin data:', err);
       }
@@ -1518,6 +1522,61 @@
         .replace(/'/g, '&#39;');
     }
 
+    function normalizeBuyerGroupKey(name) {
+      return String(name || '')
+        .replace(/\s*\(guest\s*\d+\)\s*$/i, '')
+        .trim()
+        .toLowerCase();
+    }
+
+    function sortTicketsForDisplay(tickets) {
+      const mode = document.getElementById('sortModeSelect')?.value || 'count';
+      // Count occurrences per normalized attendee name across allTickets
+      const groups = new Map();
+      for (const t of tickets) {
+        const key = normalizeBuyerGroupKey(t.buyerName) || (t.buyerEmail || t.ticketId || '').toLowerCase();
+        if (!groups.has(key)) {
+          groups.set(key, { key, items: [], activeCount: 0, latestTs: 0 });
+        }
+        const g = groups.get(key);
+        g.items.push(t);
+        if (t.paymentStatus !== 'REFUNDED') g.activeCount += 1;
+        const ts = Date.parse(t.purchasedAt || 0) || 0;
+        if (ts > g.latestTs) g.latestTs = ts;
+      }
+
+      if (mode === 'newest') {
+        return [...tickets]
+          .sort((a, b) => (Date.parse(b.purchasedAt || 0) || 0) - (Date.parse(a.purchasedAt || 0) || 0))
+          .map(t => {
+            const g = groups.get(normalizeBuyerGroupKey(t.buyerName) || (t.buyerEmail || t.ticketId || '').toLowerCase());
+            return { ticket: t, groupTotal: g ? g.items.length : 1, groupActive: g ? g.activeCount : 1, groupKey: g ? g.key : '' };
+          });
+      }
+
+      // Default: sort groups by active ticket count (most tickets first), then total rows, then latest purchase
+      const sortedGroups = [...groups.values()].sort((a, b) => {
+        if (b.activeCount !== a.activeCount) return b.activeCount - a.activeCount;
+        if (b.items.length !== a.items.length) return b.items.length - a.items.length;
+        if (b.latestTs !== a.latestTs) return b.latestTs - a.latestTs;
+        return a.key.localeCompare(b.key);
+      });
+
+      const out = [];
+      for (const g of sortedGroups) {
+        g.items.sort((a, b) => {
+          if (a.orderGroupId && a.orderGroupId === b.orderGroupId) {
+            return (a.orderIndex || 1) - (b.orderIndex || 1);
+          }
+          return (Date.parse(b.purchasedAt || 0) || 0) - (Date.parse(a.purchasedAt || 0) || 0);
+        });
+        for (const t of g.items) {
+          out.push({ ticket: t, groupTotal: g.items.length, groupActive: g.activeCount, groupKey: g.key });
+        }
+      }
+      return out;
+    }
+
     function renderTable(tickets) {
       const tbody = document.getElementById('ticketTbody');
       if (!tickets.length) {
@@ -1525,7 +1584,16 @@
         return;
       }
 
-      tbody.innerHTML = tickets.map((t, idx) => {
+      const rows = sortTicketsForDisplay(tickets);
+      let prevGroupKey = null;
+      let groupShade = false;
+
+      tbody.innerHTML = rows.map((entry, idx) => {
+        const t = entry.ticket;
+        if (entry.groupKey !== prevGroupKey) {
+          if (entry.groupTotal > 1) groupShade = !groupShade;
+          prevGroupKey = entry.groupKey;
+        }
         const isVenmo = (t.method || '').toUpperCase() === 'VENMO';
         const isPending = t.paymentStatus === 'VENMO_PENDING';
         const isRefunded = t.paymentStatus === 'REFUNDED';
@@ -1534,6 +1602,12 @@
         const safeEmail = escapeHtml(t.buyerEmail);
         const safeTier = escapeHtml(t.tier);
         const safeErr = escapeHtml(t.emailError || 'Failed to send');
+        const repeatBadge = entry.groupTotal > 1
+          ? `<span class="badge" style="margin-left:6px; background:rgba(168,85,247,0.22); border:1px solid rgba(192,132,252,0.5); color:#e9d5ff; font-size:0.68rem;" title="${entry.groupActive} active / ${entry.groupTotal} total rows for this name">${entry.groupTotal}×</span>`
+          : '';
+        const rowHighlight = entry.groupTotal > 1
+          ? `background:${groupShade ? 'rgba(147,51,234,0.08)' : 'rgba(56,189,248,0.06)'};`
+          : '';
 
         let statusHtml = '';
         const isGroupOrder = Boolean(t.orderGroupId && (t.orderSize || 1) > 1);
@@ -1588,9 +1662,9 @@
         `;
 
         return `
-        <tr style="${isRefunded ? 'opacity: 0.6; text-decoration: line-through;' : ''}">
-          <td style="color:#94a3b8;">${tickets.length - idx}</td>
-          <td><strong>${safeName}</strong></td>
+        <tr style="${rowHighlight}${isRefunded ? 'opacity: 0.6; text-decoration: line-through;' : ''}">
+          <td style="color:#94a3b8;">${idx + 1}</td>
+          <td><strong>${safeName}</strong>${repeatBadge}</td>
           <td style="color:#cbd5e1;">${safeEmail}</td>
           <td><span class="badge badge-tier">${safeTier}</span></td>
           <td style="font-weight:700; color:#facc15;">$${t.price}</td>
