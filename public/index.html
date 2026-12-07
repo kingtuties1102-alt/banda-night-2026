@@ -1718,15 +1718,11 @@
         <p class="checkout-tier-tag" id="checkoutTierTag">Purchasing: Standard Tier ($20.00)</p>
       </div>
 
-      <!-- Payment Method Tabs -->
-      <div class="payment-tabs">
-        <button type="button" class="tab-btn active" id="tabVenmoBtn" onclick="switchPaymentTab('venmo')">
+      <!-- Payment Method Banner (Venmo Only) -->
+      <div class="payment-tabs" style="grid-template-columns: 1fr;">
+        <button type="button" class="tab-btn active" id="tabVenmoBtn" onclick="switchPaymentTab('venmo')" style="cursor:default;">
           <span style="font-size:1.1rem;">📱</span>
-          <span>Venmo (Fastest)</span>
-        </button>
-        <button type="button" class="tab-btn" id="tabCardBtn" onclick="switchPaymentTab('card')">
-          <span style="font-size:1.1rem;">💳</span>
-          <span>Debit / Credit Card</span>
+          <span>Venmo Payment Only</span>
         </button>
       </div>
 
@@ -1790,7 +1786,7 @@
             </div>
             <div class="step-item">
               <span class="step-num">3</span>
-              <span>Your unique encrypted QR code ticket pass will instantly appear for you to download or screenshot!</span>
+              <span>Once your Venmo transfer is verified by organizers, your unique encrypted QR code ticket pass(es) will unlock and be emailed to you!</span>
             </div>
           </div>
         </div>
@@ -1807,8 +1803,8 @@
         </div>
       </div>
 
-      <!-- CARD PANEL -->
-      <div id="cardPanel" class="tab-panel">
+      <!-- CARD PANEL (disabled: Venmo-only mode) -->
+      <div id="cardPanel" class="tab-panel" style="display:none !important;">
         <!-- PRIVATE TEST DEMO (Hidden from public; visible only to authorized private users) -->
         <div id="privateDemoContainer" style="display: none; text-align: center; margin-bottom: 1.15rem;">
           <span class="test-card-pill" id="privateDemoPill" onclick="autoFillTestCard()" title="Private test demo (Chapter Authorized Only)">
@@ -2273,23 +2269,16 @@
     let currentPaymentMode = 'venmo';
 
     function switchPaymentTab(mode) {
-      currentPaymentMode = mode;
+      currentPaymentMode = 'venmo';
       const venmoBtn = document.getElementById('tabVenmoBtn');
       const cardBtn = document.getElementById('tabCardBtn');
       const venmoPanel = document.getElementById('venmoPanel');
       const cardPanel = document.getElementById('cardPanel');
 
-      if (mode === 'venmo') {
-        venmoBtn.classList.add('active');
-        cardBtn.classList.remove('active');
-        venmoPanel.classList.add('active');
-        cardPanel.classList.remove('active');
-      } else {
-        cardBtn.classList.add('active');
-        venmoBtn.classList.remove('active');
-        cardPanel.classList.add('active');
-        venmoPanel.classList.remove('active');
-      }
+      if (venmoBtn) venmoBtn.classList.add('active');
+      if (cardBtn) cardBtn.classList.remove('active');
+      if (venmoPanel) venmoPanel.classList.add('active');
+      if (cardPanel) cardPanel.classList.remove('active');
     }
 
     // ════════════════════════════════════════════════════════════════

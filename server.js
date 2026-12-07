@@ -726,8 +726,14 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  // --- API: Create Stripe Checkout Session ---
+  // --- API: Create Stripe Checkout Session (disabled in Venmo-only mode) ---
   if ((pathname === '/api/create-checkout-session' || pathname === '/create-checkout-session') && req.method === 'POST') {
+    res.writeHead(403, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({
+      error: 'Card checkout is disabled. Tickets are Venmo-only right now.',
+    }));
+  }
+  if (false && (pathname === '/api/create-checkout-session' || pathname === '/create-checkout-session') && req.method === 'POST') {
     const db_chk = loadDB();
     if (isSiteLocked(db_chk) && !hasPreviewAccess(req, url, db_chk)) {
       res.writeHead(403, { 'Content-Type': 'application/json' });
