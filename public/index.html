@@ -1678,13 +1678,13 @@
       </div>
 
       <!-- Tier 2: Standard -->
-      <div class="tier-card upcoming-tier" id="tierCard-1">
+      <div class="tier-card sold-out-tier" id="tierCard-1">
         <h3 class="tier-name">Standard Tier</h3>
         <div class="tier-price-row">
           <span class="tier-price-num"><sup>$</sup>20</span>
         </div>
         <p class="tier-desc">General admission release</p>
-        <span class="tier-status-pill" id="tierStatus-1">Coming Soon</span>
+        <span class="tier-status-pill" id="tierStatus-1">SOLD OUT</span>
       </div>
 
       <!-- Tier 3: Late -->
@@ -1694,7 +1694,7 @@
           <span class="tier-price-num"><sup>$</sup>25</span>
         </div>
         <p class="tier-desc">Final ticket release</p>
-        <span class="tier-status-pill" id="tierStatus-2">Upcoming</span>
+        <span class="tier-status-pill" id="tierStatus-2">Coming Soon</span>
       </div>
 
     </div>
@@ -1702,10 +1702,10 @@
     <!-- Progress Indicator -->
     <div class="tier-progress-card">
       <div class="progress-labels">
-        <span>Current Tier: <strong id="progressTierName" style="color:var(--purple-glow);">Standard Tier ($20)</strong></span>
+        <span>Current Tier: <strong id="progressTierName" style="color:var(--purple-glow);">Tier 2 Sold Out · Late Entry ($25) Coming Soon</strong></span>
       </div>
       <div class="progress-bar-track">
-        <div class="progress-bar-fill" id="progressBarFill" style="width: 0%;"></div>
+        <div class="progress-bar-fill" id="progressBarFill" style="width: 100%;"></div>
       </div>
     </div>
 
@@ -1715,7 +1715,7 @@
     <div class="checkout-box" id="checkout">
       <div class="checkout-header">
         <h3 class="checkout-title">Purchase Admission Ticket</h3>
-        <p class="checkout-tier-tag" id="checkoutTierTag">Purchasing: Standard Tier ($20.00)</p>
+        <p class="checkout-tier-tag" id="checkoutTierTag" style="color:#fbbf24;">🔥 Tier 2 (Standard Tier) Sold Out — Late Entry ($25.00) Coming Soon!</p>
       </div>
 
       <!-- Payment Method Banner (Venmo Only) -->
@@ -2164,9 +2164,17 @@
       const venmoTextEl = document.getElementById('btnVenmoText');
 
       if (isPaused) {
+        const tierIdx = currentTierData.tierIndex || 0;
+        const prevTier = currentTierData.tiers && tierIdx > 0 ? currentTierData.tiers[tierIdx - 1] : null;
         if (tierTag) {
-          tierTag.textContent = `⏳ ${currentTier.name} ($${currentTier.price}.00) — Coming Soon!`;
+          tierTag.textContent = prevTier
+            ? `🔥 ${prevTier.name} Sold Out — ${currentTier.name} ($${currentTier.price}.00) Coming Soon!`
+            : `⏳ ${currentTier.name} ($${currentTier.price}.00) — Coming Soon!`;
           tierTag.style.color = '#fbbf24';
+        }
+        const progressTierEl = document.getElementById('progressTierName');
+        if (progressTierEl && prevTier) {
+          progressTierEl.textContent = `${prevTier.name} Sold Out · ${currentTier.name} ($${currentTier.price}) Coming Soon`;
         }
         if (payTextEl) payTextEl.textContent = `${currentTier.name} · Coming Soon`;
         if (initTextEl) initTextEl.textContent = `${currentTier.name} · Coming Soon`;
