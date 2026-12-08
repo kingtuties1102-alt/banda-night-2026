@@ -298,7 +298,7 @@
       </div>
 
       <div class="pass-body">
-        <h3 class="pass-event-title">Official Admission Pass</h3>
+        <h3 class="pass-event-title" id="passEventTitle">Official Admission Pass</h3>
         <p class="pass-event-date">Saturday, January 9th, 2027 · Doors Open 9:00 PM · Sigma Gamma Chapter</p>
 
         <!-- Venmo Pending Warning -->
@@ -427,10 +427,16 @@
       const venmoAlert = document.getElementById('venmoAlert');
       const isPaid = t.paymentStatus === 'PAID';
       const qrBox = document.getElementById('passQrBox');
+      const titleEl = document.getElementById('passEventTitle');
+      const tearEl = document.querySelector('.pass-tear-line');
+      const actionsWrap = document.querySelector('.pass-actions');
       qrBox.innerHTML = '';
 
       if (!isPaid) {
+        if (tearEl) tearEl.style.display = 'none';
+        if (actionsWrap) actionsWrap.style.display = 'none';
         if (t.paymentStatus === 'REFUNDED') {
+          if (titleEl) titleEl.textContent = '⛔ Ticket Void / Refunded';
           statusEl.textContent = 'REFUNDED / VOID ⛔';
           statusEl.style.color = '#ef4444';
           venmoAlert.style.display = 'none';
@@ -443,7 +449,8 @@
           return;
         }
 
-        // VENMO PENDING — DO NOT SHOW QR CODE!
+        // VENMO PENDING — DO NOT SHOW QR CODE OR PASS ACTIONS!
+        if (titleEl) titleEl.textContent = '⏳ Payment Required · Ticket Not Issued Yet';
         statusEl.textContent = 'VENMO PENDING ⏳';
         statusEl.style.color = '#facc15';
         document.getElementById('paymentMethod').textContent = `Venmo (@${t.venmoUsername || 'Betas_UCSB'})`;
@@ -474,6 +481,9 @@
       }
 
       // PAYMENT CONFIRMED (PAID)
+      if (titleEl) titleEl.textContent = 'Official Admission Pass';
+      if (tearEl) tearEl.style.display = '';
+      if (actionsWrap) actionsWrap.style.display = '';
       venmoAlert.style.display = 'none';
       statusEl.textContent = 'PAID IN FULL ✅';
       statusEl.style.color = '#4ade80';

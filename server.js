@@ -1226,7 +1226,8 @@ const server = http.createServer(async (req, res) => {
       paymentStatus: t.paymentStatus,
       method: t.method,
       purchasedAt: t.purchasedAt,
-      securityToken: t.securityToken,
+      // Only expose securityToken after payment is confirmed (never for unpaid pending orders)
+      securityToken: t.paymentStatus === 'PAID' ? t.securityToken : null,
     });
 
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1256,15 +1257,19 @@ const server = http.createServer(async (req, res) => {
       return res.end(JSON.stringify({ error: 'Ticket ID is required.' }));
     }
 
-    ticketId = ticketId.trim().toUpperCase();
-    // Allow parsing if full JSON was scanned from QR
-    try {
-      if (ticketId.startsWith('{')) {
-        const parsed = JSON.parse(ticketId);
-        if (parsed.ticketId) ticketId = parsed.ticketId.toUpperCase();
+    const rawInput = ticketId.trim();
+    let scannedToken = (typeof body.token === 'string' ? body.token.trim() : '');
+    // Allow parsing if full JSON was scanned from QR (parse BEFORE uppercasing keys)
+    if (rawInput.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(rawInput);
+        if (parsed.ticketId) ticketId = String(parsed.ticketId).trim().toUpperCase();
+        if (parsed.token && !scannedToken) scannedToken = String(parsed.token).trim();
+      } catch (e) {
+        ticketId = rawInput.toUpperCase();
       }
-    } catch (e) {
-      // not JSON
+    } else {
+      ticketId = rawInput.toUpperCase();
     }
 
     let checkinResponse;
@@ -1277,6 +1282,14 @@ const server = http.createServer(async (req, res) => {
         checkinResponse = {
           valid: false,
           message: 'Invalid Ticket — Code not found in database.',
+        };
+        return;
+      }
+
+      if (scannedToken && ticket.securityToken && scannedToken.toLowerCase() !== ticket.securityToken.toLowerCase()) {
+        checkinResponse = {
+          valid: false,
+          message: '⛔ Invalid QR security signature — possible counterfeit pass.',
         };
         return;
       }
@@ -1373,7 +1386,8 @@ const server = http.createServer(async (req, res) => {
     const db = loadDB();
     const info = getCurrentTierInfo(db);
     const activeTickets = db.tickets.filter(t => t.paymentStatus !== 'REFUNDED');
-    const totalRevenue = activeTickets.filter(t => t.paymentStatus === 'PAID').reduce((acc, t) => acc + (t.price || 0), 0);
+    const paidTickets = activeTickets.filter(t => t.paymentStatus === 'PAID');
+    const totalRevenue = paidTickets.reduce((acc, t) => acc + (t.price || 0), 0);
     const checkedInCount = activeTickets.filter(t => t.checkedIn).length;
     const venmoPending = activeTickets.filter(t => t.paymentStatus === 'VENMO_PENDING').length;
     const refundedCount = db.tickets.filter(t => t.paymentStatus === 'REFUNDED').length;
@@ -1382,7 +1396,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({
       tickets: [...db.tickets].reverse(),
-      totalSold: activeTickets.length,
+      totalSold: paidTickets.length,
       totalRevenue,
       checkedInCount,
       venmoPending,
@@ -1727,6 +1741,11 @@ const server = http.createServer(async (req, res) => {
       return res.end(JSON.stringify({ error: 'Ticket not found.' }));
     }
 
+    if (ticket.paymentStatus !== 'PAID') {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: 'Ticket has not been paid yet! Confirm payment before sending a ticket pass.' }));
+    }
+
     const dispatchTicket = {
       ...ticket,
       buyerEmail: (recipientEmail && recipientEmail.includes('@')) ? recipientEmail.trim().toLowerCase() : ticket.buyerEmail,
@@ -1789,13 +1808,14 @@ const server = http.createServer(async (req, res) => {
           }))
       : [];
 
-    // Return safe attendee ticket pass data
+    // Return safe attendee ticket pass data (never expose securityToken until PAID)
+    const isTicketPaid = ticket.paymentStatus === 'PAID';
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({
       success: true,
       ticket: {
         ticketId: ticket.ticketId,
-        securityToken: ticket.securityToken,
+        securityToken: isTicketPaid ? ticket.securityToken : null,
         buyerName: ticket.buyerName,
         buyerEmail: ticket.buyerEmail,
         tier: ticket.tier,

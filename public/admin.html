@@ -1656,9 +1656,11 @@
         } else {
           emailHtml = `<span class="badge badge-wait">⏳ Queued</span>`;
         }
-        emailHtml += `
+        emailHtml += (t.paymentStatus === 'PAID') ? `
           <button class="btn-resend-email" data-id="${safeId}" data-email="${safeEmail}" onclick="adminResendEmail(this.dataset.id, this.dataset.email)" title="Send email receipt">📧 Resend</button>
           <a href="/ticket.html?id=${encodeURIComponent(t.ticketId || '')}" target="_blank" class="btn-view-pass" title="View attendee pass">🎟️ Pass</a>
+        ` : `
+          <a href="/ticket.html?id=${encodeURIComponent(t.ticketId || '')}" target="_blank" class="btn-view-pass" title="View pending status">🔒 Status</a>
         `;
 
         return `

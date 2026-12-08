@@ -1992,7 +1992,7 @@
       </div>
 
       <div class="pass-body">
-        <h3 class="pass-event-title">Official Admission Pass</h3>
+        <h3 class="pass-event-title" id="passModalTitle">Official Admission Pass</h3>
         <p class="pass-event-date">Saturday, January 9th, 2027 · Doors Open 9:00 PM · Sigma Gamma Chapter</p>
 
         <!-- Venmo Notice Banner (shown if method is Venmo) -->
@@ -2059,7 +2059,7 @@
       <div class="pass-tear-line"></div>
 
       <div class="pass-actions">
-        <button class="pass-btn-download" onclick="downloadPass()">📥 Download Pass</button>
+        <button class="pass-btn-download" id="btnPassDownload" onclick="downloadPass()">📥 Download Pass</button>
         <button class="pass-btn-download" style="background:rgba(255,255,255,0.08); border:1px solid rgba(168,85,247,0.4); color:#ffffff; box-shadow:none;" id="btnPassResendEmail" onclick="modalResendReceipt()">📧 Resend / Forward</button>
         <button class="pass-btn-close" onclick="closeTicketModal()">Close</button>
       </div>
@@ -2485,10 +2485,16 @@
         const passVenmoOpenBtn = document.getElementById('passVenmoOpenBtn');
         const passInstructionText = document.getElementById('passInstructionText');
         const qrBox = document.getElementById('passQrBox');
+        const modalTitleEl = document.getElementById('passModalTitle');
+        const downloadBtnEl = document.getElementById('btnPassDownload');
+        const resendBtnEl = document.getElementById('btnPassResendEmail');
 
         if (!isPaid) {
           // ── PAYMENT NOT COMPLETE (VENMO PENDING) ──
-          // DO NOT SHOW QR CODE! Show locked pending pass state until payment is verified.
+          // DO NOT SHOW QR CODE OR TICKET DOWNLOAD! Show payment-required notice until verified.
+          if (modalTitleEl) modalTitleEl.textContent = '⏳ Payment Required · Ticket Not Issued Yet';
+          if (downloadBtnEl) downloadBtnEl.style.display = 'none';
+          if (resendBtnEl) resendBtnEl.style.display = 'none';
           if (venmoNotice) venmoNotice.style.display = 'block';
           const venmoTarget = document.getElementById('passVenmoTarget');
           if (venmoTarget) venmoTarget.textContent = `@${venmoHandle || 'Betas_UCSB'}`;
@@ -2551,6 +2557,9 @@
           }
 
           if (venmoNotice) venmoNotice.style.display = 'none';
+          if (modalTitleEl) modalTitleEl.textContent = 'Official Admission Pass';
+          if (downloadBtnEl) downloadBtnEl.style.display = '';
+          if (resendBtnEl) resendBtnEl.style.display = sessionStorage.getItem('slb_admin_pin') ? '' : 'none';
           if (passPaymentStatus) {
             passPaymentStatus.textContent = 'PAID IN FULL ✅';
             passPaymentStatus.style.color = '#4ade80';
