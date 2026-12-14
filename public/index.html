@@ -1718,11 +1718,15 @@
         <p class="checkout-tier-tag" id="checkoutTierTag" style="color:#fbbf24;">🔥 Tier 2 (Standard Tier) Sold Out — Late Entry ($25.00) Coming Soon!</p>
       </div>
 
-      <!-- Payment Method Banner (Venmo Only) -->
-      <div class="payment-tabs" style="grid-template-columns: 1fr;">
-        <button type="button" class="tab-btn active" id="tabVenmoBtn" onclick="switchPaymentTab('venmo')" style="cursor:default;">
+      <!-- Payment Method Tabs -->
+      <div class="payment-tabs">
+        <button type="button" class="tab-btn active" id="tabVenmoBtn" onclick="switchPaymentTab('venmo')">
           <span style="font-size:1.1rem;">📱</span>
-          <span>Venmo Payment Only</span>
+          <span>Venmo (Fastest)</span>
+        </button>
+        <button type="button" class="tab-btn" id="tabCardBtn" onclick="switchPaymentTab('card')">
+          <span style="font-size:1.1rem;">💳</span>
+          <span>Debit / Credit Card</span>
         </button>
       </div>
 
@@ -1803,8 +1807,8 @@
         </div>
       </div>
 
-      <!-- CARD PANEL (disabled: Venmo-only mode) -->
-      <div id="cardPanel" class="tab-panel" style="display:none !important;">
+      <!-- CARD PANEL -->
+      <div id="cardPanel" class="tab-panel">
         <!-- PRIVATE TEST DEMO (Hidden from public; visible only to authorized private users) -->
         <div id="privateDemoContainer" style="display: none; text-align: center; margin-bottom: 1.15rem;">
           <span class="test-card-pill" id="privateDemoPill" onclick="autoFillTestCard()" title="Private test demo (Chapter Authorized Only)">
@@ -2277,16 +2281,23 @@
     let currentPaymentMode = 'venmo';
 
     function switchPaymentTab(mode) {
-      currentPaymentMode = 'venmo';
+      currentPaymentMode = mode === 'card' ? 'card' : 'venmo';
       const venmoBtn = document.getElementById('tabVenmoBtn');
       const cardBtn = document.getElementById('tabCardBtn');
       const venmoPanel = document.getElementById('venmoPanel');
       const cardPanel = document.getElementById('cardPanel');
 
-      if (venmoBtn) venmoBtn.classList.add('active');
-      if (cardBtn) cardBtn.classList.remove('active');
-      if (venmoPanel) venmoPanel.classList.add('active');
-      if (cardPanel) cardPanel.classList.remove('active');
+      if (currentPaymentMode === 'venmo') {
+        if (venmoBtn) venmoBtn.classList.add('active');
+        if (cardBtn) cardBtn.classList.remove('active');
+        if (venmoPanel) venmoPanel.classList.add('active');
+        if (cardPanel) cardPanel.classList.remove('active');
+      } else {
+        if (cardBtn) cardBtn.classList.add('active');
+        if (venmoBtn) venmoBtn.classList.remove('active');
+        if (cardPanel) cardPanel.classList.add('active');
+        if (venmoPanel) venmoPanel.classList.remove('active');
+      }
     }
 
     // ════════════════════════════════════════════════════════════════
