@@ -1710,7 +1710,7 @@
     </div>
 
     <!-- ════════════════════════════════════════════════════════════
-         CHECKOUT FORM (VENMO & CREDIT CARD)
+         CHECKOUT FORM (APPLE PAY & CREDIT / DEBIT CARD)
          ════════════════════════════════════════════════════════════ -->
     <div class="checkout-box" id="checkout">
       <div class="checkout-header">
@@ -1718,15 +1718,11 @@
         <p class="checkout-tier-tag" id="checkoutTierTag" style="color:#fbbf24;">🔥 Tier 2 (Standard Tier) Sold Out — Late Entry ($25.00) Coming Soon!</p>
       </div>
 
-      <!-- Payment Method Tabs -->
-      <div class="payment-tabs">
-        <button type="button" class="tab-btn active" id="tabCardBtn" onclick="switchPaymentTab('card')">
+      <!-- Payment Method Banner (Apple Pay / Card Only) -->
+      <div class="payment-tabs" style="grid-template-columns: 1fr;">
+        <button type="button" class="tab-btn active" id="tabCardBtn" style="cursor:default;">
           <span style="font-size:1.1rem;">🍎</span>
           <span>Apple Pay / Card (Fastest)</span>
-        </button>
-        <button type="button" class="tab-btn" id="tabVenmoBtn" onclick="switchPaymentTab('venmo')">
-          <span style="font-size:1.1rem;">📱</span>
-          <span>Venmo</span>
         </button>
       </div>
 
@@ -1769,41 +1765,6 @@
           <div class="input-wrapper">
             <input type="tel" id="attendeePhone" class="form-input" placeholder="(805) 555-0192">
           </div>
-        </div>
-      </div>
-
-      <!-- VENMO PANEL -->
-      <div id="venmoPanel" class="tab-panel">
-        <div class="venmo-instructions-card">
-          <div class="venmo-header-line">
-            <span class="venmo-logo-text">venmo</span>
-            <span class="venmo-handle-tag" id="displayVenmoHandle">@Betas_UCSB</span>
-          </div>
-          <div class="venmo-steps">
-            <div class="step-item">
-              <span class="step-num">1</span>
-              <span>Clicking <strong>"Pay via Venmo"</strong> launches the Venmo app with the ticket price and your reference note pre-filled.</span>
-            </div>
-            <div class="step-item">
-              <span class="step-num">2</span>
-              <span>Send payment to the organizer Venmo handle shown above.</span>
-            </div>
-            <div class="step-item">
-              <span class="step-num">3</span>
-              <span>Once your Venmo transfer is verified by organizers, your unique encrypted QR code ticket pass(es) will unlock and be emailed to you!</span>
-            </div>
-          </div>
-        </div>
-
-        <button type="button" class="btn-venmo-submit" id="btnVenmoSubmit" onclick="handleVenmoCheckout()">
-          <span class="venmo-v-icon">V</span>
-          <span id="btnVenmoText">Pay $25.00 via Venmo & Get QR Pass</span>
-        </button>
-
-        <div class="security-badges">
-          <span>⚡ Direct to Organizer Venmo</span>
-          <span>🎟️ Instant QR Code Pass</span>
-          <span>🔒 Verified Single-Entry</span>
         </div>
       </div>
 
@@ -1999,23 +1960,6 @@
         <h3 class="pass-event-title" id="passModalTitle">Official Admission Pass</h3>
         <p class="pass-event-date">Saturday, January 9th, 2027 · Doors Open 9:00 PM · Sigma Gamma Chapter</p>
 
-        <!-- Venmo Notice Banner (shown if method is Venmo) -->
-        <div id="passVenmoNotice" style="display:none; background:rgba(0, 140, 255, 0.14); border:1px solid rgba(0, 140, 255, 0.45); border-radius:14px; padding:0.9rem 1.1rem; margin-bottom:1.25rem; font-size:0.85rem; color:#bae6fd; text-align:left; line-height:1.45;">
-          <div style="font-weight:700; color:#ffffff; margin-bottom:0.35rem; display:flex; align-items:center; gap:0.4rem;">
-            <span>📱</span> <span>Venmo Payment Instructions</span>
-          </div>
-          <div>Recipient: <strong id="passVenmoTarget" style="color:#38bdf8;">@Betas_UCSB</strong></div>
-          <div>Note: <strong id="passVenmoRef" style="color:#ffffff; font-family:monospace; background:rgba(0,0,0,0.35); padding:0.15rem 0.4rem; border-radius:4px;"></strong></div>
-          <div style="margin-top:0.75rem;">
-            <a id="passVenmoOpenBtn" href="#" target="_blank" style="display:block; width:100%; text-align:center; background:#008cff; color:#ffffff; font-weight:700; font-size:0.88rem; padding:0.65rem 1rem; border-radius:8px; text-decoration:none; box-shadow: 0 4px 15px rgba(0, 140, 255, 0.35);">
-              🚀 Tap Here to Open Venmo & Pay
-            </a>
-          </div>
-          <div style="font-size:0.73rem; color:#93c5fd; margin-top:0.5rem; text-align:center;">
-            Door staff will verify entry against organizer records.
-          </div>
-        </div>
-
         <!-- QR Code Container -->
         <div class="pass-qr-box" id="passQrBox">
           <!-- Populated instantly via in-browser QRCode generator with fallback -->
@@ -2159,13 +2103,11 @@
       const currentTier = currentTierData.currentTier;
       const isPaused = Boolean(currentTierData.tierPaused);
 
-      const venmoBtn = document.getElementById('btnVenmoSubmit');
       const stripeBtn = document.getElementById('btnInitStripe');
       const cardBtn = document.getElementById('btnPaySubmit');
       const tierTag = document.getElementById('checkoutTierTag');
       const payTextEl = document.getElementById('btnPayText');
       const initTextEl = document.getElementById('btnInitText');
-      const venmoTextEl = document.getElementById('btnVenmoText');
 
       if (isPaused) {
         const tierIdx = currentTierData.tierIndex || 0;
@@ -2182,23 +2124,20 @@
         }
         if (payTextEl) payTextEl.textContent = `${currentTier.name} · Coming Soon`;
         if (initTextEl) initTextEl.textContent = `${currentTier.name} · Coming Soon`;
-        if (venmoTextEl) venmoTextEl.textContent = `${currentTier.name} · Coming Soon`;
-        [venmoBtn, stripeBtn, cardBtn].forEach(b => {
+        [stripeBtn, cardBtn].forEach(b => {
           if (b) { b.disabled = true; b.style.opacity = '0.5'; b.style.cursor = 'not-allowed'; }
         });
       } else {
         const total = currentTier.price * selectedQuantity;
         const qtySuffix = selectedQuantity > 1 ? ` · ${selectedQuantity} Tickets` : '';
         const passLabel = selectedQuantity > 1 ? `${selectedQuantity} QR Passes` : 'QR Ticket';
-        const venmoPassLabel = selectedQuantity > 1 ? `${selectedQuantity} QR Passes` : 'QR Pass';
         if (tierTag) {
           tierTag.textContent = `Purchasing: ${selectedQuantity > 1 ? `${selectedQuantity} × ` : ''}${currentTier.name} ($${total}.00${qtySuffix})`;
           tierTag.style.color = '';
         }
         if (payTextEl) payTextEl.textContent = `Pay $${total}.00 · Apple Pay / Card (${passLabel})`;
         if (initTextEl) initTextEl.textContent = `Pay $${total}.00 · Apple Pay / Card (${passLabel})`;
-        if (venmoTextEl) venmoTextEl.textContent = `Pay $${total}.00 via Venmo & Get ${venmoPassLabel}`;
-        [venmoBtn, stripeBtn, cardBtn].forEach(b => {
+        [stripeBtn, cardBtn].forEach(b => {
           if (b) { b.disabled = false; b.style.opacity = '1'; b.style.cursor = 'pointer'; }
         });
       }
@@ -2263,10 +2202,6 @@
         // Update checkout form tags & purchase button states
         refreshCheckoutPricing();
 
-        const venmoHandle = data.venmoUsername || 'Betas_UCSB';
-        const venmoHandleEl = document.getElementById('displayVenmoHandle');
-        if (venmoHandleEl) venmoHandleEl.textContent = `@${venmoHandle}`;
-
       } catch (err) {
         console.error('Error fetching tier status:', err);
       }
@@ -2276,28 +2211,16 @@
     setInterval(fetchTierStatus, 10000); // live sync every 10s
 
     // ════════════════════════════════════════════════════════════════
-    // TABS TOGGLE (VENMO vs CARD)
+    // PAYMENT MODE (APPLE PAY / CARD ONLY)
     // ════════════════════════════════════════════════════════════════
     let currentPaymentMode = 'card';
 
-    function switchPaymentTab(mode) {
-      currentPaymentMode = mode === 'card' ? 'card' : 'venmo';
-      const venmoBtn = document.getElementById('tabVenmoBtn');
+    function switchPaymentTab() {
+      currentPaymentMode = 'card';
       const cardBtn = document.getElementById('tabCardBtn');
-      const venmoPanel = document.getElementById('venmoPanel');
       const cardPanel = document.getElementById('cardPanel');
-
-      if (currentPaymentMode === 'venmo') {
-        if (venmoBtn) venmoBtn.classList.add('active');
-        if (cardBtn) cardBtn.classList.remove('active');
-        if (venmoPanel) venmoPanel.classList.add('active');
-        if (cardPanel) cardPanel.classList.remove('active');
-      } else {
-        if (cardBtn) cardBtn.classList.add('active');
-        if (venmoBtn) venmoBtn.classList.remove('active');
-        if (cardPanel) cardPanel.classList.add('active');
-        if (venmoPanel) venmoPanel.classList.remove('active');
-      }
+      if (cardBtn) cardBtn.classList.add('active');
+      if (cardPanel) cardPanel.classList.add('active');
     }
 
     // ════════════════════════════════════════════════════════════════
@@ -2490,10 +2413,8 @@
         const passBuyerEmail = document.getElementById('passBuyerEmail');
         if (passBuyerEmail) passBuyerEmail.textContent = t.buyerEmail || 'your email';
 
-        const venmoNotice = document.getElementById('passVenmoNotice');
         const passPaymentStatus = document.getElementById('passPaymentStatus');
         const passCardInfo = document.getElementById('passCardInfo');
-        const passVenmoOpenBtn = document.getElementById('passVenmoOpenBtn');
         const passInstructionText = document.getElementById('passInstructionText');
         const qrBox = document.getElementById('passQrBox');
         const modalTitleEl = document.getElementById('passModalTitle');
@@ -2501,24 +2422,14 @@
         const resendBtnEl = document.getElementById('btnPassResendEmail');
 
         if (!isPaid) {
-          // ── PAYMENT NOT COMPLETE (VENMO PENDING) ──
-          // DO NOT SHOW QR CODE OR TICKET DOWNLOAD! Show payment-required notice until verified.
           if (modalTitleEl) modalTitleEl.textContent = '⏳ Payment Required · Ticket Not Issued Yet';
           if (downloadBtnEl) downloadBtnEl.style.display = 'none';
           if (resendBtnEl) resendBtnEl.style.display = 'none';
-          if (venmoNotice) venmoNotice.style.display = 'block';
-          const venmoTarget = document.getElementById('passVenmoTarget');
-          if (venmoTarget) venmoTarget.textContent = `@${venmoHandle || 'Betas_UCSB'}`;
-          const venmoRef = document.getElementById('passVenmoRef');
-          if (venmoRef) venmoRef.textContent = isMulti ? `Banda Night - ${tickets.length}x - ${t.ticketId}` : `Banda Night - ${t.ticketId}`;
           if (passPaymentStatus) {
-            passPaymentStatus.textContent = 'VENMO PENDING ⏳';
+            passPaymentStatus.textContent = 'PAYMENT PENDING ⏳';
             passPaymentStatus.style.color = '#facc15';
           }
-          if (passCardInfo) passCardInfo.textContent = `Venmo (@${venmoHandle || 'Betas_UCSB'})`;
-          if (passVenmoOpenBtn && deepLink) {
-            passVenmoOpenBtn.href = deepLink;
-          }
+          if (passCardInfo) passCardInfo.textContent = 'Stripe Checkout';
 
           if (qrBox) {
             qrBox.innerHTML = `
@@ -2528,37 +2439,22 @@
                   ${isMulti ? `${tickets.length} QR Codes Locked` : 'QR Code Locked'}
                 </div>
                 <div style="font-size:0.75rem; color:#475569; font-weight:600; line-height:1.35; max-width:210px;">
-                  Payment Required · Complete your Venmo transfer of <strong>$${totalPaid}.00</strong> to unlock ${isMulti ? `all ${tickets.length} QR passes` : 'your admission QR pass'}.
+                  Payment Required · Complete your card payment of <strong>$${totalPaid}.00</strong> to unlock ${isMulti ? `all ${tickets.length} QR passes` : 'your admission QR pass'}.
                 </div>
               </div>
             `;
           }
 
           if (passInstructionText) {
-            passInstructionText.innerHTML = '⚠️ <strong>QR Pass Locked:</strong> Your scannable admission QR code and email ticket will automatically unlock once your Venmo payment is confirmed by chapter organizers.';
+            passInstructionText.innerHTML = '⚠️ <strong>QR Pass Locked:</strong> Complete payment to unlock your scannable QR pass.';
             passInstructionText.style.color = '#fde047';
           }
           const passEmailNotice = document.getElementById('passEmailNotice');
           if (passEmailNotice) {
-            passEmailNotice.innerHTML = '⏳ <strong>Ticket Email Pending Payment:</strong> Your official QR ticket will be emailed to <strong id="passBuyerEmail" style="color:#ffffff;"></strong> as soon as your Venmo transfer is verified.';
+            passEmailNotice.innerHTML = '⏳ <strong>Ticket Email Pending Payment:</strong> Your official QR ticket will be emailed to <strong id="passBuyerEmail" style="color:#ffffff;"></strong> as soon as your payment clears.';
             const emailSpan = document.getElementById('passBuyerEmail');
             if (emailSpan) emailSpan.textContent = t.buyerEmail || 'your email';
           }
-
-          // Background poll every 4 seconds: if organizer confirms payment, instantly reveal QR code(s)
-          if (passPollingInterval) clearInterval(passPollingInterval);
-          passPollingInterval = setInterval(async () => {
-            try {
-              const res = await fetch(`/api/ticket?id=${encodeURIComponent(t.ticketId)}`);
-              const checkData = await res.json();
-              if (checkData.success && checkData.ticket && checkData.ticket.paymentStatus === 'PAID') {
-                clearInterval(passPollingInterval);
-                passPollingInterval = null;
-                const fullList = [checkData.ticket, ...(checkData.siblingTickets || []).map(s => ({ ...checkData.ticket, ...s }))];
-                showDigitalPass(fullList, false, '', null);
-              }
-            } catch (pollErr) {}
-          }, 4000);
 
         } else {
           // ── PAYMENT VERIFIED & COMPLETE (PAID) ──
@@ -2567,7 +2463,6 @@
             passPollingInterval = null;
           }
 
-          if (venmoNotice) venmoNotice.style.display = 'none';
           if (modalTitleEl) modalTitleEl.textContent = 'Official Admission Pass';
           if (downloadBtnEl) downloadBtnEl.style.display = '';
           if (resendBtnEl) resendBtnEl.style.display = sessionStorage.getItem('slb_admin_pin') ? '' : 'none';
@@ -2576,7 +2471,7 @@
             passPaymentStatus.style.color = '#4ade80';
           }
           if (passCardInfo) {
-            passCardInfo.textContent = isVenmo ? 'Venmo (Confirmed ✅)' : `${t.cardBrand || 'Card'} •••• ${t.cardLast4 || '4242'}`;
+            passCardInfo.textContent = `${t.cardBrand || 'Card'} •••• ${t.cardLast4 || '4242'}`;
           }
 
           if (passInstructionText) {
@@ -2666,81 +2561,6 @@
       try {
         fetchTierStatus();
       } catch (e) {}
-    }
-
-    // ════════════════════════════════════════════════════════════════
-    // VENMO CHECKOUT HANDLER
-    // ════════════════════════════════════════════════════════════════
-    async function handleVenmoCheckout() {
-      const name = document.getElementById('attendeeName').value.trim();
-      const guestName = (document.getElementById('guestNameInput')?.value || '').trim();
-      const email = document.getElementById('attendeeEmail').value.trim();
-      const phone = document.getElementById('attendeePhone').value.trim();
-
-      if (!name) {
-        alert('Please enter your full name.');
-        document.getElementById('attendeeName').focus();
-        return;
-      }
-      if (!email || !email.includes('@')) {
-        alert('Please enter a valid email address.');
-        document.getElementById('attendeeEmail').focus();
-        return;
-      }
-
-      const venmoBtn = document.getElementById('btnVenmoSubmit');
-      const venmoText = document.getElementById('btnVenmoText');
-      venmoBtn.disabled = true;
-      venmoText.textContent = 'Preparing Venmo Link & Pass...';
-
-      try {
-        const headers = { 'Content-Type': 'application/json' };
-        const adminPin = sessionStorage.getItem('slb_admin_pin');
-        if (adminPin) headers['x-admin-pin'] = adminPin;
-
-        const res = await fetch('/api/purchase', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            name,
-            guestName,
-            quantity: selectedQuantity,
-            email,
-            phone,
-            paymentMethod: 'venmo',
-          }),
-        });
-
-        const data = await res.json();
-
-        if (data.success && (data.tickets || data.ticket)) {
-          // Clear inputs first
-          document.getElementById('attendeeName').value = '';
-          if (document.getElementById('guestNameInput')) document.getElementById('guestNameInput').value = '';
-          document.getElementById('attendeeEmail').value = '';
-          document.getElementById('attendeePhone').value = '';
-
-          // Show QR Ticket modal immediately
-          await showDigitalPass(data.tickets || data.ticket, true, data.venmoUsername || currentTierData?.venmoUsername || 'Betas_UCSB', data.venmoDeepLink);
-
-          // Open Venmo app or web payment link in new window if possible
-          if (data.venmoDeepLink) {
-            try {
-              window.open(data.venmoDeepLink, '_blank');
-            } catch (popErr) {
-              console.log('Popup handled by modal button');
-            }
-          }
-        } else {
-          alert(data.error || 'Could not initiate purchase. Please try again.');
-        }
-      } catch (err) {
-        console.error('Venmo checkout error:', err);
-        alert(err.message || 'Payment processing error. Please try again.');
-      } finally {
-        venmoBtn.disabled = false;
-        await fetchTierStatus();
-      }
     }
 
     // ════════════════════════════════════════════════════════════════
@@ -2984,7 +2804,7 @@
 
     function downloadPass() {
       if (!lastRenderedTicket || lastRenderedTicket.paymentStatus !== 'PAID') {
-        alert('Your admission QR pass is currently locked pending payment confirmation. Complete your Venmo payment to unlock your QR code.');
+        alert('Your admission QR pass is currently locked pending payment confirmation.');
         return;
       }
       const qrBox = document.getElementById('passQrBox');

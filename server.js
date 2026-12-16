@@ -1067,8 +1067,14 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  // --- API: Purchase (supports both card and Venmo) ---
+  // --- API: Legacy Direct Purchase (disabled — Stripe Checkout Apple Pay / Card only) ---
   if (pathname === '/api/purchase' && req.method === 'POST') {
+    res.writeHead(403, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({
+      error: 'Venmo checkout has been removed. All ticket purchases must go through secure Stripe Checkout (Apple Pay / Debit / Credit Card).',
+    }));
+  }
+  if (false && pathname === '/api/purchase' && req.method === 'POST') {
     const db_chk = loadDB();
     if (isSiteLocked(db_chk) && !hasPreviewAccess(req, url, db_chk)) {
       res.writeHead(403, { 'Content-Type': 'application/json' });
