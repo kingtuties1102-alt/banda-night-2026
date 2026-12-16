@@ -2108,8 +2108,23 @@
       const tierTag = document.getElementById('checkoutTierTag');
       const payTextEl = document.getElementById('btnPayText');
       const initTextEl = document.getElementById('btnInitText');
+      const allSoldOut = Boolean(currentTierData.allSoldOut);
 
-      if (isPaused) {
+      if (allSoldOut) {
+        if (tierTag) {
+          tierTag.textContent = `🔥 All Tiers Sold Out — Thank You For Your Support!`;
+          tierTag.style.color = '#f87171';
+        }
+        const progressTierEl = document.getElementById('progressTierName');
+        if (progressTierEl) {
+          progressTierEl.textContent = `All Tickets Sold Out`;
+        }
+        if (payTextEl) payTextEl.textContent = `Sold Out`;
+        if (initTextEl) initTextEl.textContent = `Sold Out`;
+        [stripeBtn, cardBtn].forEach(b => {
+          if (b) { b.disabled = true; b.style.opacity = '0.5'; b.style.cursor = 'not-allowed'; }
+        });
+      } else if (isPaused) {
         const tierIdx = currentTierData.tierIndex || 0;
         const prevTier = currentTierData.tiers && tierIdx > 0 ? currentTierData.tiers[tierIdx - 1] : null;
         if (tierTag) {
@@ -2152,13 +2167,14 @@
         const currentTier = data.currentTier;
         const tierIdx = data.tierIndex;
         const isPaused = Boolean(data.tierPaused);
+        const allSoldOut = Boolean(data.allSoldOut);
 
         // Update hero price tag (if present on page)
         const heroPriceEl = document.getElementById('heroPriceTag');
         if (heroPriceEl) {
-          heroPriceEl.textContent = isPaused
-            ? `Tier Sold Out · Next Drop Soon`
-            : `$${currentTier.price} · ${currentTier.name}`;
+          heroPriceEl.textContent = allSoldOut
+            ? `All Tickets Sold Out`
+            : (isPaused ? `Tier Sold Out · Next Drop Soon` : `$${currentTier.price} · ${currentTier.name}`);
         }
 
         // Update 3 tier cards
@@ -2169,7 +2185,7 @@
 
           card.classList.remove('active-tier', 'sold-out-tier', 'upcoming-tier');
 
-          if (i < tierIdx) {
+          if (allSoldOut || i < tierIdx) {
             card.classList.add('sold-out-tier');
             pill.textContent = 'SOLD OUT';
           } else if (i === tierIdx) {
@@ -2190,7 +2206,10 @@
         const prevTier = data.tiers && tierIdx > 0 ? data.tiers[tierIdx - 1] : null;
         const progressTierEl = document.getElementById('progressTierName');
         const progressFillEl = document.getElementById('progressBarFill');
-        if (isPaused) {
+        if (allSoldOut) {
+          if (progressTierEl) progressTierEl.textContent = `All Tiers Sold Out`;
+          if (progressFillEl) progressFillEl.style.width = '100%';
+        } else if (isPaused) {
           if (progressTierEl) progressTierEl.textContent = `${currentTier.name} ($${currentTier.price}) — Coming Soon`;
           if (progressFillEl) progressFillEl.style.width = '0%';
         } else {

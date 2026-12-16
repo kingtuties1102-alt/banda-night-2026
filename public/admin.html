@@ -487,7 +487,7 @@
     </div>
     <div class="stat-card">
       <div class="stat-val" id="statCurrentTier">—</div>
-      <div class="stat-lbl">Current Active Tier</div>
+      <div class="stat-lbl" id="statCurrentTierSub">Current Active Tier</div>
     </div>
   </div>
 
@@ -844,17 +844,28 @@
         document.getElementById('statTotalSold').textContent = data.totalSold;
         document.getElementById('statCheckedIn').textContent = data.checkedInCount;
 
-        // Show tier status — if paused, flag it clearly; show private capacity progress to organizers
+        // Show tier status — always show private wave counter (sold/limit + remaining) to organizers
         const tierEl = document.getElementById('statCurrentTier');
+        const tierSubEl = document.getElementById('statCurrentTierSub');
+        const hasLimit = data.currentTier && typeof data.currentTier.limit === 'number' && data.currentTier.limit > 0;
         const capTxt = (data.currentTier && typeof data.paidInTier === 'number')
-          ? (data.currentTier.limit ? ` (${data.paidInTier}/${data.currentTier.limit})` : ` (${data.paidInTier} paid)`)
+          ? (hasLimit ? `${data.paidInTier} / ${data.currentTier.limit}` : `${data.paidInTier} paid`)
           : '';
-        if (data.tierPaused) {
+        const remTxt = hasLimit && typeof data.remainingInTier === 'number'
+          ? ` · ${data.remainingInTier} left`
+          : '';
+        if (data.allSoldOut) {
+          tierEl.textContent = `${data.currentTier.name} (${capTxt})`;
+          tierEl.style.color = '#f87171';
+          if (tierSubEl) tierSubEl.textContent = 'SOLD OUT · All Drop Spots Filled';
+        } else if (data.tierPaused) {
           tierEl.textContent = `${data.currentTier.name} — COMING SOON`;
           tierEl.style.color = '#fbbf24';
+          if (tierSubEl) tierSubEl.textContent = capTxt ? `Drop Counter: ${capTxt}${remTxt}` : 'Current Drop (Paused)';
         } else {
-          tierEl.textContent = `${data.currentTier.name} ($${data.currentTier.price})${capTxt}`;
+          tierEl.textContent = `${data.currentTier.name} ($${data.currentTier.price})`;
           tierEl.style.color = '';
+          if (tierSubEl) tierSubEl.textContent = capTxt ? `Drop Counter: ${capTxt}${remTxt}` : 'Current Active Tier';
         }
         updateTierDropUI(data);
         
@@ -1087,16 +1098,32 @@
       const max = tierData.maxActiveTierIndex ?? 0;
       const paused = tierData.tierPaused;
       const allOpen = max >= 2; // All 3 tiers are unlocked
+      const paidInTier = typeof tierData.paidInTier === 'number' ? tierData.paidInTier : 0;
+      const tierLimit = tierData.currentTier && typeof tierData.currentTier.limit === 'number' ? tierData.currentTier.limit : null;
+      const remInTier = typeof tierData.remainingInTier === 'number' ? tierData.remainingInTier : null;
+      const dropCounterTxt = tierLimit
+        ? `${paidInTier} / ${tierLimit} sold (${remInTier !== null ? remInTier : Math.max(0, tierLimit - paidInTier)} remaining)`
+        : `${paidInTier} sold`;
 
-      if (allOpen) {
-        badge.textContent = 'ALL TIERS OPEN';
+      if (tierData.allSoldOut) {
+        badge.textContent = 'DROP SOLD OUT';
+        badge.style.background = 'rgba(239, 68, 68, 0.2)';
+        badge.style.borderColor = '#ef4444';
+        badge.style.color = '#fca5a5';
+        btn.disabled = true;
+        btn.style.opacity = '0.4';
+        btn.style.cursor = 'not-allowed';
+        statusEl.textContent = `🔥 Sold Out: ${tierData.currentTier?.name || 'Late Entry'} — ${dropCounterTxt}`;
+        statusEl.style.color = '#f87171';
+      } else if (allOpen) {
+        badge.textContent = `${(tierData.currentTier?.name || 'FINAL TIER').toUpperCase()} LIVE`;
         badge.style.background = 'rgba(74, 222, 128, 0.15)';
         badge.style.borderColor = '#4ade80';
         badge.style.color = '#86efac';
         btn.disabled = true;
         btn.style.opacity = '0.4';
         btn.style.cursor = 'not-allowed';
-        statusEl.textContent = '✅ All ticket tiers are open.';
+        statusEl.textContent = `✅ Live Drop: ${tierData.currentTier?.name || 'Late Entry'} ($${tierData.currentTier?.price || 25}) · ${dropCounterTxt}`;
         statusEl.style.color = '#4ade80';
       } else if (paused) {
         const nextTier = TIER_NAMES[max + 1] || 'Next Tier';
@@ -1107,7 +1134,7 @@
         btn.disabled = false;
         btn.style.opacity = '1';
         btn.style.cursor = 'pointer';
-        statusEl.textContent = `⏳ Ready to drop: ${nextTier} ($${[20, 25][max] || '?'})`;
+        statusEl.textContent = `⏳ Ready to drop: ${nextTier} ($${[20, 25][max] || '?'}) · ${dropCounterTxt}`;
         statusEl.style.color = '#fbbf24';
       } else {
         const activeTier = TIER_NAMES[max] || 'Current Tier';
@@ -1119,7 +1146,7 @@
         btn.disabled = false;
         btn.style.opacity = '1';
         btn.style.cursor = 'pointer';
-        statusEl.textContent = `Next drop ready when you choose: ${nextTier} ($${[20, 25][max] || '?'})`;
+        statusEl.textContent = `Next drop ready when you choose: ${nextTier} ($${[20, 25][max] || '?'}) · Current: ${dropCounterTxt}`;
         statusEl.style.color = '#94a3b8';
       }
     }

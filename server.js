@@ -507,7 +507,7 @@ function updateTicketFields(ticketId, updates) {
 const TIERS = [
   { id: 'early', name: 'Early Bird', limit: 100, price: 15, desc: 'First 100 tickets' },
   { id: 'standard', name: 'Standard Tier', limit: 140, price: 20, desc: 'General admission release' },
-  { id: 'late', name: 'Late Entry', limit: Infinity, price: 25, desc: 'Final ticket release' },
+  { id: 'late', name: 'Late Entry', limit: 400, price: 25, desc: 'Final ticket release' },
 ];
 
 function getCurrentTierInfo(db) {
@@ -564,19 +564,22 @@ function getCurrentTierInfo(db) {
 
   // All tiers exhausted (sold out completely)
   const last = TIERS[TIERS.length - 1];
+  const lastPaid = activeTickets.filter(t => t.tier === last.name).length;
   return {
     currentTier: last,
     tierIndex: TIERS.length - 1,
     ticketsSold: totalSold,
-    paidInTier: activeTickets.filter(t => t.tier === last.name).length,
-    remainingInTier: 'Unlimited',
-    tierProgressPct: 0,
-    tierPaused: false,
+    paidInTier: lastPaid,
+    remainingInTier: 0,
+    tierProgressPct: 100,
+    tierPaused: true,
+    allSoldOut: true,
     maxActiveTierIndex,
-    tiers: TIERS.map((t, idx) => ({
+    minTierIndex,
+    tiers: TIERS.map((t) => ({
       ...t,
-      isCurrent: idx === TIERS.length - 1,
-      isSoldOut: idx < TIERS.length - 1,
+      isCurrent: false,
+      isSoldOut: true,
       isUpcoming: false,
       isLocked: false,
     })),
@@ -694,6 +697,7 @@ const server = http.createServer(async (req, res) => {
       tierIndex: info.tierIndex,
       tierProgressPct: info.tierProgressPct,
       tierPaused: info.tierPaused,
+      allSoldOut: Boolean(info.allSoldOut),
       maxActiveTierIndex: info.maxActiveTierIndex,
       tiers: info.tiers.map(stripLimit),
       siteLocked: isSiteLocked(db),
@@ -745,7 +749,11 @@ const server = http.createServer(async (req, res) => {
       // 1. Get current tier info and price
       const tierInfo = getCurrentTierInfo(db);
 
-      // Block purchase if the current tier sold out and next drop hasn't been opened yet
+      // Block purchase if all tiers sold out or the current tier sold out and next drop hasn't been opened yet
+      if (tierInfo.allSoldOut) {
+        res.writeHead(409, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: 'All tickets for this event are officially sold out!' }));
+      }
       if (tierInfo.tierPaused) {
         res.writeHead(409, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ error: 'This tier is sold out! The next ticket drop has not opened yet. Stay tuned for the announcement.' }));
@@ -1407,6 +1415,7 @@ const server = http.createServer(async (req, res) => {
       remainingInTier: info.remainingInTier,
       tiers: info.tiers,
       tierPaused: info.tierPaused,
+      allSoldOut: Boolean(info.allSoldOut),
       maxActiveTierIndex: info.maxActiveTierIndex,
     }));
   }
