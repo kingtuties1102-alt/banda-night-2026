@@ -1720,13 +1720,13 @@
 
       <!-- Payment Method Tabs -->
       <div class="payment-tabs">
-        <button type="button" class="tab-btn active" id="tabVenmoBtn" onclick="switchPaymentTab('venmo')">
-          <span style="font-size:1.1rem;">📱</span>
-          <span>Venmo (Fastest)</span>
+        <button type="button" class="tab-btn active" id="tabCardBtn" onclick="switchPaymentTab('card')">
+          <span style="font-size:1.1rem;">🍎</span>
+          <span>Apple Pay / Card (Fastest)</span>
         </button>
-        <button type="button" class="tab-btn" id="tabCardBtn" onclick="switchPaymentTab('card')">
-          <span style="font-size:1.1rem;">💳</span>
-          <span>Debit / Credit Card</span>
+        <button type="button" class="tab-btn" id="tabVenmoBtn" onclick="switchPaymentTab('venmo')">
+          <span style="font-size:1.1rem;">📱</span>
+          <span>Venmo</span>
         </button>
       </div>
 
@@ -1773,7 +1773,7 @@
       </div>
 
       <!-- VENMO PANEL -->
-      <div id="venmoPanel" class="tab-panel active">
+      <div id="venmoPanel" class="tab-panel">
         <div class="venmo-instructions-card">
           <div class="venmo-header-line">
             <span class="venmo-logo-text">venmo</span>
@@ -1797,7 +1797,7 @@
 
         <button type="button" class="btn-venmo-submit" id="btnVenmoSubmit" onclick="handleVenmoCheckout()">
           <span class="venmo-v-icon">V</span>
-          <span id="btnVenmoText">Pay $20.00 via Venmo & Get QR Pass</span>
+          <span id="btnVenmoText">Pay $25.00 via Venmo & Get QR Pass</span>
         </button>
 
         <div class="security-badges">
@@ -1808,7 +1808,7 @@
       </div>
 
       <!-- CARD PANEL -->
-      <div id="cardPanel" class="tab-panel">
+      <div id="cardPanel" class="tab-panel active">
         <!-- PRIVATE TEST DEMO (Hidden from public; visible only to authorized private users) -->
         <div id="privateDemoContainer" style="display: none; text-align: center; margin-bottom: 1.15rem;">
           <span class="test-card-pill" id="privateDemoPill" onclick="autoFillTestCard()" title="Private test demo (Chapter Authorized Only)">
@@ -1821,11 +1821,11 @@
         <div id="stripeInfoStep">
           <button type="button" class="btn-pay-submit" id="btnInitStripe" onclick="initStripeCheckout()">
             <span id="btnInitIcon">🔒</span>
-            <span id="btnInitText">Pay $20.00 with Card · Get QR Ticket</span>
+            <span id="btnInitText">Pay $25.00 · Apple Pay / Card (QR Ticket)</span>
           </button>
           <div class="security-badges">
             <span onclick="registerSecretTap()" style="cursor:default;" title="">🔒 256-Bit SSL Encrypted</span>
-            <span>💳 Visa · MC · Amex · Discover</span>
+            <span>🍎 Apple Pay · Visa · MC · Amex</span>
             <span>⚡ Instant Digital Ticket</span>
           </div>
         </div>
@@ -2195,8 +2195,8 @@
           tierTag.textContent = `Purchasing: ${selectedQuantity > 1 ? `${selectedQuantity} × ` : ''}${currentTier.name} ($${total}.00${qtySuffix})`;
           tierTag.style.color = '';
         }
-        if (payTextEl) payTextEl.textContent = `Pay $${total}.00 with Card · Get ${passLabel}`;
-        if (initTextEl) initTextEl.textContent = `Pay $${total}.00 with Card · Get ${passLabel}`;
+        if (payTextEl) payTextEl.textContent = `Pay $${total}.00 · Apple Pay / Card (${passLabel})`;
+        if (initTextEl) initTextEl.textContent = `Pay $${total}.00 · Apple Pay / Card (${passLabel})`;
         if (venmoTextEl) venmoTextEl.textContent = `Pay $${total}.00 via Venmo & Get ${venmoPassLabel}`;
         [venmoBtn, stripeBtn, cardBtn].forEach(b => {
           if (b) { b.disabled = false; b.style.opacity = '1'; b.style.cursor = 'pointer'; }
@@ -2278,7 +2278,7 @@
     // ════════════════════════════════════════════════════════════════
     // TABS TOGGLE (VENMO vs CARD)
     // ════════════════════════════════════════════════════════════════
-    let currentPaymentMode = 'venmo';
+    let currentPaymentMode = 'card';
 
     function switchPaymentTab(mode) {
       currentPaymentMode = mode === 'card' ? 'card' : 'venmo';
@@ -2482,7 +2482,7 @@
         if (tierName) tierName.textContent = `${isMulti ? `${tickets.length} × ` : ''}${t.tier || 'Admission'}`;
         
         const pricePaid = document.getElementById('passPricePaid');
-        if (pricePaid) pricePaid.textContent = `$${totalPaid || 20}.00`;
+        if (pricePaid) pricePaid.textContent = `$${totalPaid || 25}.00`;
         
         const ticketIdEl = document.getElementById('passTicketId');
         if (ticketIdEl) ticketIdEl.textContent = tickets.map(x => x.ticketId).join(' · ') || 'SLB-TICKET';
