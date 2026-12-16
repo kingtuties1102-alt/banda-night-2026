@@ -851,8 +851,11 @@
         const capTxt = (data.currentTier && typeof data.paidInTier === 'number')
           ? (hasLimit ? `${data.paidInTier} / ${data.currentTier.limit}` : `${data.paidInTier} paid`)
           : '';
-        const remTxt = hasLimit && typeof data.remainingInTier === 'number'
-          ? ` · ${data.remainingInTier} left`
+        const actualRemaining = hasLimit
+          ? Math.max(0, data.currentTier.limit - (data.paidInTier || 0))
+          : null;
+        const remTxt = actualRemaining !== null
+          ? ` · ${actualRemaining} left`
           : '';
         if (data.allSoldOut) {
           tierEl.textContent = `${data.currentTier.name} (${capTxt})`;
@@ -1100,7 +1103,7 @@
       const allOpen = max >= 2; // All 3 tiers are unlocked
       const paidInTier = typeof tierData.paidInTier === 'number' ? tierData.paidInTier : 0;
       const tierLimit = tierData.currentTier && typeof tierData.currentTier.limit === 'number' ? tierData.currentTier.limit : null;
-      const remInTier = typeof tierData.remainingInTier === 'number' ? tierData.remainingInTier : null;
+      const remInTier = tierLimit !== null ? Math.max(0, tierLimit - paidInTier) : null;
       const dropCounterTxt = tierLimit
         ? `${paidInTier} / ${tierLimit} sold (${remInTier !== null ? remInTier : Math.max(0, tierLimit - paidInTier)} remaining)`
         : `${paidInTier} sold`;
