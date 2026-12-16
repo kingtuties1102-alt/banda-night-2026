@@ -1580,7 +1580,7 @@ const server = http.createServer(async (req, res) => {
     return res.end(JSON.stringify(result));
   }
 
-  // --- API: Admin Test Stripe Checkout Session Creation ---
+  // --- API: Admin Test Stripe Checkout Session Creation & Account Readiness ---
   if (pathname === '/api/admin/test-stripe' && req.method === 'POST') {
     const db_chk = loadDB();
     const stripeCfg = getStripeConfig(db_chk);
@@ -1589,27 +1589,78 @@ const server = http.createServer(async (req, res) => {
       return res.end(JSON.stringify({ success: false, error: 'Stripe secret key is not configured.' }));
     }
     try {
-      const diagTier = getCurrentTierInfo(db_chk).currentTier;
-      const lineItem = await getStripeLineItem(`Diagnostic Test (${diagTier.name})`, diagTier.price || 20);
+      const account = await stripeRequest('GET', '/v1/account', {});
+      const tierInfo = getCurrentTierInfo(db_chk);
+      const diagTier = tierInfo.currentTier;
+      const lineItem = await getStripeLineItem(`Diagnostic Test (${diagTier.name})`, diagTier.price || 25, 1);
       const session = await stripeRequest('POST', '/v1/checkout/sessions', {
         mode: 'payment',
         managed_payments: { enabled: 'false' },
         allowed_payment_method_types: ['card'],
         line_items: [lineItem],
+        customer_email: 'stripe-diagnostic@example.com',
         success_url: `${BASE_URL}/success.html?session_id={CHECKOUT_SESSION_ID}`,
         cancel_url: `${BASE_URL}/#tickets`,
       });
-      // Immediately expire the diagnostic session so it can never be paid
-      if (session?.id) {
-        await stripeRequest('POST', `/v1/checkout/sessions/${session.id}/expire`, {}).catch(() => {});
+
+      let checkoutPageStatus = null;
+      if (session?.url) {
+        checkoutPageStatus = await new Promise((resolve) => {
+          const checkReq = https.get(session.url, { timeout: 10000 }, (r) => {
+            r.resume();
+            resolve(r.statusCode || null);
+          });
+          checkReq.on('error', () => resolve(null));
+          checkReq.on('timeout', () => { checkReq.destroy(); resolve(null); });
+        });
       }
+
+      // Immediately expire the diagnostic session so it can never be paid
+      let expired = false;
+      if (session?.id) {
+        try {
+          const expRes = await stripeRequest('POST', `/v1/checkout/sessions/${session.id}/expire`, {});
+          expired = expRes?.status === 'expired';
+        } catch (_) {}
+      }
+
+      const chargesEnabled = Boolean(account?.charges_enabled);
+      const payoutsEnabled = Boolean(account?.payouts_enabled);
+      const detailsSubmitted = Boolean(account?.details_submitted);
+      const disabledReason = account?.requirements?.disabled_reason || null;
+      const currentlyDue = account?.requirements?.currently_due || [];
+      const pastDue = account?.requirements?.past_due || [];
+
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({
-        success: true,
+        success: chargesEnabled && Boolean(session?.url),
         sessionId: session.id,
         hasUrl: Boolean(session.url),
         livemode: Boolean(session.livemode),
-        message: 'Stripe Checkout session created & verified successfully!',
+        sessionStatus: session.status,
+        paymentStatus: session.payment_status,
+        amountTotal: session.amount_total,
+        currency: session.currency,
+        paymentMethodTypes: session.payment_method_types || [],
+        checkoutPageStatus,
+        expired,
+        tierPaused: Boolean(tierInfo.tierPaused),
+        currentTier: { name: diagTier.name, price: diagTier.price },
+        webhookSecretConfigured: Boolean(stripeCfg.webhookSecret),
+        account: {
+          displayName: account?.settings?.dashboard?.display_name || account?.business_profile?.name || '',
+          country: account?.country || '',
+          defaultCurrency: account?.default_currency || '',
+          chargesEnabled,
+          payoutsEnabled,
+          detailsSubmitted,
+          disabledReason,
+          currentlyDue,
+          pastDue,
+        },
+        message: chargesEnabled
+          ? 'Stripe account is active, accepting card payments, and hosted checkout verified!'
+          : 'Stripe session created, but account charges_enabled is false.',
       }));
     } catch (err) {
       console.error('[STRIPE DIAGNOSTIC ERROR]', err.message);
