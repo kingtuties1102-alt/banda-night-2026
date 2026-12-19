@@ -646,9 +646,9 @@
     }
     .progress-labels {
       display: flex;
-      justify-content: space-between;
-      font-size: 0.85rem;
-      margin-bottom: 0.75rem;
+      justify-content: center;
+      font-size: 0.9rem;
+      margin-bottom: 0;
     }
     .progress-bar-track {
       width: 100%;
@@ -1699,13 +1699,10 @@
 
     </div>
 
-    <!-- Progress Indicator -->
+    <!-- Current Tier Status Banner (progress fill bar hidden to keep capacity private) -->
     <div class="tier-progress-card">
       <div class="progress-labels">
         <span>Current Tier: <strong id="progressTierName" style="color:var(--purple-glow);">Tier 2 Sold Out · Late Entry ($25) Coming Soon</strong></span>
-      </div>
-      <div class="progress-bar-track">
-        <div class="progress-bar-fill" id="progressBarFill" style="width: 100%;"></div>
       </div>
     </div>
 
@@ -2202,20 +2199,14 @@
           }
         }
 
-        // Update progress card
-        const prevTier = data.tiers && tierIdx > 0 ? data.tiers[tierIdx - 1] : null;
+        // Update tier status banner
         const progressTierEl = document.getElementById('progressTierName');
-        const progressFillEl = document.getElementById('progressBarFill');
         if (allSoldOut) {
           if (progressTierEl) progressTierEl.textContent = `All Tiers Sold Out`;
-          if (progressFillEl) progressFillEl.style.width = '100%';
         } else if (isPaused) {
           if (progressTierEl) progressTierEl.textContent = `${currentTier.name} ($${currentTier.price}) — Coming Soon`;
-          if (progressFillEl) progressFillEl.style.width = '0%';
         } else {
           if (progressTierEl) progressTierEl.textContent = `${currentTier.name} ($${currentTier.price})`;
-          const pct = typeof data.tierProgressPct === 'number' ? data.tierProgressPct : 0;
-          if (progressFillEl) progressFillEl.style.width = pct + '%';
         }
 
         // Update checkout form tags & purchase button states

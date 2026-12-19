@@ -695,7 +695,6 @@ const server = http.createServer(async (req, res) => {
     return res.end(JSON.stringify({
       currentTier: stripLimit(info.currentTier),
       tierIndex: info.tierIndex,
-      tierProgressPct: info.tierProgressPct,
       tierPaused: info.tierPaused,
       allSoldOut: Boolean(info.allSoldOut),
       maxActiveTierIndex: info.maxActiveTierIndex,
